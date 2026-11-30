@@ -1,0 +1,6 @@
+package-as: ForeverProfGuide
+
+ignore:
+  - .github
+  - .gitignore
+  - .pkgmeta
