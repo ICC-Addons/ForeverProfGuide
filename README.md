@@ -4,7 +4,7 @@
 
 Pick a profession and the guide shows what to craft at each skill level and how many. It builds a shopping list of the materials you still need. If you have Auctioneer installed, it prices that list from your server's auction house, and where a step has more than one option, it picks whichever is cheapest right now.
 
-Version 1.4.0 · Made for WoW Forever (interface 16001)
+Version 1.4.1 · Made for WoW Forever (interface 16001)
 
 **Professions:** Leatherworking · Blacksmithing · Engineering · Alchemy · Tailoring · Enchanting · Cooking
 
