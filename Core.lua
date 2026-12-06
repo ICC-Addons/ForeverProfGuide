@@ -227,12 +227,502 @@ local function BuildShopping(prof, skill, ranges)
 end
 
 ---------------------------------------------------------------------------
--- UI
+-- Item info (names, links, icons) and the auction house
 ---------------------------------------------------------------------------
-local frame, scroll, content, summary
-local tabs, rowPool = {}, {}
+local GetInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+
+-- Item link, or nil if the game hasn't loaded the item yet (it asks for it,
+-- and GET_ITEM_INFO_RECEIVED redraws the window when it arrives).
+local function ItemLink(id)
+    local _, link = GetInfo(id)
+    if not link and C_Item and C_Item.RequestLoadItemDataByID then
+        pcall(C_Item.RequestLoadItemDataByID, id)
+    end
+    return link
+end
+
+local function ItemIcon(id)
+    local icon = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id))
+        or (GetItemIcon and GetItemIcon(id))
+    return icon or 134400 -- question mark
+end
+
+-- Item name in its quality colour (white until the item has loaded)
+local function ItemColorName(id)
+    local link = ItemLink(id)
+    local color = link and link:match("^(|c%x%x%x%x%x%x%x%x)")
+    return (color or "|cffffffff") .. ItemName(id) .. "|r"
+end
+
+-- The open auction house window: AuctionHouseFrame (modern) or AuctionFrame (classic)
+local function AHFrame()
+    if AuctionHouseFrame and AuctionHouseFrame:IsShown() then return AuctionHouseFrame end
+    if AuctionFrame and AuctionFrame:IsShown() then return AuctionFrame end
+end
+
+-- Search the open auction house for an item name. Must run from a click.
+local function SearchAH(name)
+    local ahFrame = AHFrame()
+    if not ahFrame then return false end
+    local ok = pcall(function()
+        if ahFrame == AuctionHouseFrame then
+            if AuctionHouseFrame.SetDisplayMode and AuctionHouseFrameDisplayMode then
+                AuctionHouseFrame:SetDisplayMode(AuctionHouseFrameDisplayMode.Buy)
+            end
+            local bar = AuctionHouseFrame.SearchBar
+            bar.SearchBox:SetText(name)
+            if bar.StartSearch then bar:StartSearch() else bar.SearchButton:Click() end
+        else
+            if AuctionFrameTab1 and PanelTemplates_GetSelectedTab
+                and PanelTemplates_GetSelectedTab(AuctionFrame) ~= 1 then
+                AuctionFrameTab1:Click()
+            end
+            BrowseName:SetText(name)
+            if BrowseSearchButton then BrowseSearchButton:Click() else AuctionFrameBrowse_Search() end
+        end
+    end)
+    return ok
+end
+
+---------------------------------------------------------------------------
+-- Look: flat dark panels, thin borders, one gold accent
+---------------------------------------------------------------------------
+local FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+local WHITE = "Interface\\Buttons\\WHITE8X8"
+local C = {
+    bg      = { 0.055, 0.055, 0.065, 0.97 },
+    side    = { 0.085, 0.085, 0.095, 1 },
+    border  = { 0.24, 0.24, 0.27, 1 },
+    accent  = { 1.00, 0.78, 0.25 },
+    text    = { 0.92, 0.92, 0.92 },
+    dim     = { 0.56, 0.56, 0.60 },
+}
+local DIM, ACCENT, GOOD, WARN, BLUE, MATE = "|cff8f8f99", "|cffffc740", "|cff59d973", "|cffff9933", "|cff8fb8e0", "|cffaaaaff"
+local CHECK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t"
+
+local function Flat(f, bg, border)
+    f:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
+    f:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 1)
+    local b = border or C.border
+    f:SetBackdropBorderColor(b[1], b[2], b[3], b[4] or 1)
+end
+
+local function Fill(parent, layer, color)
+    local t = parent:CreateTexture(nil, layer)
+    t:SetColorTexture(color[1], color[2], color[3], color[4] or 1)
+    return t
+end
+
+local function FS(parent, size, color)
+    local fs = parent:CreateFontString(nil, "OVERLAY")
+    fs:SetFont(FONT, size or 12, "")
+    fs:SetShadowOffset(1, -1)
+    fs:SetShadowColor(0, 0, 0, 0.9)
+    local c = color or C.text
+    fs:SetTextColor(c[1], c[2], c[3])
+    return fs
+end
+
+-- A flat text button (used for close, refresh-style and footer buttons)
+local function TextButton(parent, label, size)
+    local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    Flat(b, { 1, 1, 1, 0.04 })
+    b.label = FS(b, size or 11)
+    b.label:SetPoint("CENTER")
+    b.label:SetText(label)
+    local hl = Fill(b, "HIGHLIGHT", { 1, 1, 1, 0.08 })
+    hl:SetAllPoints()
+    b:SetSize(b.label:GetStringWidth() + 20, 22)
+    return b
+end
+
+-- A chip: a small toggle button that shows whether it's selected
+local function MakeChip(parent)
+    local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    Flat(b, { 1, 1, 1, 0.04 })
+    b:SetHeight(22)
+    b.label = FS(b, 11)
+    b.label:SetPoint("CENTER")
+    local hl = Fill(b, "HIGHLIGHT", { 1, 1, 1, 0.06 })
+    hl:SetAllPoints()
+    function b:SetSelected(on)
+        if on then
+            self:SetBackdropColor(C.accent[1], C.accent[2], C.accent[3], 0.18)
+            self:SetBackdropBorderColor(C.accent[1], C.accent[2], C.accent[3], 1)
+            self.label:SetTextColor(1, 0.9, 0.6)
+        else
+            self:SetBackdropColor(1, 1, 1, 0.04)
+            self:SetBackdropBorderColor(C.border[1], C.border[2], C.border[3], 1)
+            self.label:SetTextColor(C.text[1], C.text[2], C.text[3])
+        end
+    end
+    function b:SetLabel(text)
+        self.label:SetText(text)
+        self:SetWidth(self.label:GetStringWidth() + 22)
+    end
+    return b
+end
+
+-- Scroll area with mouse-wheel scrolling and a thin scrollbar
+local function MakeScroll(parent, width)
+    local sf = CreateFrame("ScrollFrame", nil, parent)
+    local content = CreateFrame("Frame", nil, sf)
+    content:SetSize(width, 1)
+    sf:SetScrollChild(content)
+    local track = Fill(parent, "ARTWORK", { 1, 1, 1, 0.04 })
+    track:SetWidth(4)
+    track:SetPoint("TOPLEFT", sf, "TOPRIGHT", 6, 0)
+    track:SetPoint("BOTTOMLEFT", sf, "BOTTOMRIGHT", 6, 0)
+    local thumb = Fill(parent, "OVERLAY", { 1, 1, 1, 0.28 })
+    thumb:SetWidth(4)
+    local function UpdateThumb()
+        local range, h = sf:GetVerticalScrollRange(), sf:GetHeight()
+        if range <= 0 or h <= 0 then thumb:Hide(); track:Hide(); return end
+        track:Show(); thumb:Show()
+        local th = max(24, h * h / (h + range))
+        thumb:SetHeight(th)
+        thumb:ClearAllPoints()
+        thumb:SetPoint("TOP", track, "TOP", 0, -((h - th) * sf:GetVerticalScroll() / range))
+    end
+    sf:EnableMouseWheel(true)
+    sf:SetScript("OnMouseWheel", function(self, delta)
+        local v = self:GetVerticalScroll() - delta * 48
+        self:SetVerticalScroll(max(0, min(v, self:GetVerticalScrollRange())))
+    end)
+    sf:SetScript("OnVerticalScroll", UpdateThumb)
+    sf:SetScript("OnScrollRangeChanged", UpdateThumb)
+    sf:SetScript("OnSizeChanged", UpdateThumb)
+    return sf, content
+end
+
+---------------------------------------------------------------------------
+-- List building: widgets are pooled by kind and reused on every redraw
+---------------------------------------------------------------------------
+local function NewList(content, width, compact)
+    return { content = content, width = width, compact = compact, y = 0, pools = {}, used = {} }
+end
+
+local function BeginList(L)
+    L.y = 0
+    wipe(L.used)
+end
+
+local function Take(L, kind, make)
+    local pool = L.pools[kind]
+    if not pool then pool = {}; L.pools[kind] = pool end
+    local i = (L.used[kind] or 0) + 1
+    L.used[kind] = i
+    local w = pool[i]
+    if not w then w = make(L.content, L.compact); pool[i] = w end
+    w:ClearAllPoints()
+    w:SetWidth(L.width)
+    w:Show()
+    return w
+end
+
+local function Place(L, w, h, gap)
+    w:SetPoint("TOPLEFT", L.content, "TOPLEFT", 0, -L.y)
+    w:SetHeight(h)
+    L.y = L.y + h + (gap or 0)
+end
+
+local function EndList(L)
+    for kind, pool in pairs(L.pools) do
+        for i = (L.used[kind] or 0) + 1, #pool do pool[i]:Hide() end
+    end
+    L.content:SetHeight(max(L.y, 1))
+end
+
+-- Section heading with an optional note on the right and a hairline under it
+local function MakeHeading(parent)
+    local h = CreateFrame("Frame", nil, parent)
+    h.title = FS(h, 14, C.accent)
+    h.title:SetPoint("BOTTOMLEFT", 2, 6)
+    h.note = FS(h, 11, C.dim)
+    h.note:SetPoint("BOTTOMRIGHT", -4, 7)
+    h.note:SetJustifyH("RIGHT")
+    local line = Fill(h, "ARTWORK", C.border)
+    line:SetHeight(1)
+    line:SetPoint("BOTTOMLEFT")
+    line:SetPoint("BOTTOMRIGHT")
+    return h
+end
+
+local function Heading(L, title, note, topGap)
+    L.y = L.y + (topGap or 0)
+    local h = Take(L, "heading", MakeHeading)
+    h.title:SetText(title)
+    h.note:SetText(note or "")
+    Place(L, h, 28, 4)
+end
+
+-- Wrapping text
+local function MakeText(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    f.fs = FS(f, 12)
+    f.fs:SetPoint("TOPLEFT")
+    f.fs:SetJustifyH("LEFT")
+    f.fs:SetWordWrap(true)
+    f.fs:SetSpacing(2)
+    return f
+end
+
+local function Text(L, text, size, indent, gap)
+    local f = Take(L, "text", MakeText)
+    f.fs:SetFont(FONT, size or 12, "")
+    f.fs:ClearAllPoints()
+    f.fs:SetPoint("TOPLEFT", f, "TOPLEFT", indent or 4, 0)
+    f.fs:SetWidth(L.width - (indent or 4) - 4)
+    f.fs:SetText(text)
+    Place(L, f, f.fs:GetStringHeight() + 2, gap or 4)
+end
+
+---------------------------------------------------------------------------
+-- Shopping list rows (shared by the guide window and the auction house panel)
+---------------------------------------------------------------------------
+-- Columns, measured from the row's right edge: { right offset, width }
+local SHOP_COLS = {
+    full    = { cost = { -8, 120 }, buy = { -136, 50 }, have = { -192, 50 }, need = { -248, 50 }, nameRight = -306 },
+    compact = { cost = { -6, 92 },  buy = { -104, 36 }, nameRight = -146 },
+}
+
+local function PlaceCol(fs, row, col)
+    fs:SetWidth(col[2])
+    fs:SetJustifyH("RIGHT")
+    fs:SetPoint("RIGHT", row, "RIGHT", col[1], 0)
+end
+
+local function RowClick(self)
+    local id = self.itemID
+    if not id then return end
+    if IsShiftKeyDown() or IsControlKeyDown() then
+        -- Shift: link in chat, or into the AH search box. Ctrl: preview.
+        local link = ItemLink(id)
+        if link and HandleModifiedItemClick then HandleModifiedItemClick(link) end
+        return
+    end
+    SearchAH(ItemName(id))
+end
+
+local function RowEnter(self)
+    if not self.itemID then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetHyperlink("item:" .. self.itemID)
+    GameTooltip:AddLine(" ")
+    if AHFrame() then
+        GameTooltip:AddLine("Click: search the auction house for it", 0.56, 0.72, 0.88)
+    else
+        GameTooltip:AddLine("Open the auction house, then click to search for it", 0.56, 0.72, 0.88)
+    end
+    GameTooltip:AddLine("Shift-click: link it in chat or the AH search box", 0.56, 0.72, 0.88)
+    GameTooltip:Show()
+end
+
+local function MakeShopRow(parent, compact)
+    local cols = compact and SHOP_COLS.compact or SHOP_COLS.full
+    local r = CreateFrame("Button", nil, parent)
+    r:RegisterForClicks("LeftButtonUp")
+    r.bg = Fill(r, "BACKGROUND", { 1, 1, 1, 0 })
+    r.bg:SetAllPoints()
+    local hl = Fill(r, "HIGHLIGHT", { 1, 1, 1, 0.08 })
+    hl:SetAllPoints()
+    local size = compact and 18 or 20
+    r.icon = r:CreateTexture(nil, "ARTWORK")
+    r.icon:SetSize(size, size)
+    r.icon:SetPoint("LEFT", 6, 0)
+    r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    r.name = FS(r, 12)
+    r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
+    r.name:SetPoint("RIGHT", r, "RIGHT", cols.nameRight, 0)
+    r.name:SetJustifyH("LEFT")
+    r.name:SetWordWrap(false)
+    r.cost = FS(r, 12); PlaceCol(r.cost, r, cols.cost)
+    r.buy = FS(r, 12);  PlaceCol(r.buy, r, cols.buy)
+    if cols.have then
+        r.have = FS(r, 12); PlaceCol(r.have, r, cols.have)
+        r.need = FS(r, 12, C.dim); PlaceCol(r.need, r, cols.need)
+    end
+    r:SetScript("OnClick", RowClick)
+    r:SetScript("OnEnter", RowEnter)
+    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return r
+end
+
+local function MakeColHead(parent, compact)
+    local cols = compact and SHOP_COLS.compact or SHOP_COLS.full
+    local h = CreateFrame("Frame", nil, parent)
+    h.item = FS(h, 11, C.dim)
+    h.item:SetPoint("LEFT", compact and 32 or 34, 0)
+    h.item:SetText("ITEM")
+    h.cost = FS(h, 11, C.dim); PlaceCol(h.cost, h, cols.cost); h.cost:SetText("COST")
+    h.buy = FS(h, 11, C.dim);  PlaceCol(h.buy, h, cols.buy);   h.buy:SetText("BUY")
+    if cols.have then
+        h.have = FS(h, 11, C.dim); PlaceCol(h.have, h, cols.have); h.have:SetText("HAVE")
+        h.need = FS(h, 11, C.dim); PlaceCol(h.need, h, cols.need); h.need:SetText("NEED")
+    end
+    return h
+end
+
+local function MakeTotal(parent, compact)
+    local cols = compact and SHOP_COLS.compact or SHOP_COLS.full
+    local t = CreateFrame("Frame", nil, parent)
+    local line = Fill(t, "ARTWORK", C.border)
+    line:SetHeight(1)
+    line:SetPoint("TOPLEFT")
+    line:SetPoint("TOPRIGHT")
+    t.label = FS(t, 12, C.accent)
+    t.label:SetPoint("LEFT", compact and 32 or 34, -1)
+    t.cost = FS(t, 13)
+    t.cost:SetWidth(160)
+    t.cost:SetJustifyH("RIGHT")
+    t.cost:SetPoint("RIGHT", t, "RIGHT", cols.cost[1], -1)
+    return t
+end
+
+-- Fills the shopping list into L. Returns nothing; uses S from Compute().
+local function ShopList(L, S)
+    if #S.rows == 0 then
+        Text(L, GOOD .. "Nothing left to buy for " .. S.label .. ".|r", 12, 6, 6)
+        return
+    end
+    Place(L, Take(L, "colhead", MakeColHead), 18, 2)
+    for i, data in ipairs(S.rows) do
+        local r = Take(L, "shop", MakeShopRow)
+        local info = ITEMS[data.id] or {}
+        local done = data.buy == 0
+        r.itemID = data.id
+        r.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.035 or 0)
+        r.icon:SetTexture(ItemIcon(data.id))
+        r.name:SetText(ItemColorName(data.id) .. (info.vendor and (DIM .. "  vendor|r") or ""))
+        if done then
+            r.buy:SetText(CHECK)
+            r.cost:SetText("")
+        else
+            r.buy:SetText(tostring(data.buy))
+            local cost = Money(data.cost)
+            if data.short and data.short > 0 and data.cost then cost = WARN .. "*|r " .. cost end
+            r.cost:SetText(cost)
+        end
+        if r.have then
+            r.need:SetText(tostring(data.need))
+            r.have:SetText(data.have >= data.need and (GOOD .. data.have .. "|r") or tostring(data.have))
+        end
+        r:SetAlpha(done and 0.5 or 1)
+        Place(L, r, L.compact and 24 or 26, 0)
+    end
+    local t = Take(L, "total", MakeTotal)
+    t.label:SetText(S.left > 0 and "Total" or "All bought")
+    t.cost:SetText(Money(S.total) .. (S.missing and (WARN .. " +?|r") or ""))
+    Place(L, t, 28, 6)
+end
+
+---------------------------------------------------------------------------
+-- Steps
+---------------------------------------------------------------------------
+local function MatsText(mats, frac)
+    local parts = {}
+    for _, m in ipairs(mats) do
+        local q = ceil(m[2] * frac)
+        local color = m[3] and MATE or DIM  -- intermediates you craft yourself are blue
+        tinsert(parts, color .. q .. " " .. ItemName(m[1]) .. "|r")
+    end
+    return table.concat(parts, DIM .. ", |r")
+end
+
+local function MakeStep(parent)
+    local r = CreateFrame("Frame", nil, parent)
+    r.bg = Fill(r, "BACKGROUND", { 1, 1, 1, 0 })
+    r.bg:SetAllPoints()
+    r.bar = Fill(r, "ARTWORK", C.accent)
+    r.bar:SetWidth(3)
+    r.bar:SetPoint("TOPLEFT")
+    r.bar:SetPoint("BOTTOMLEFT")
+    r.pill = CreateFrame("Frame", nil, r, "BackdropTemplate")
+    r.pill:SetSize(72, 20)
+    r.pill:SetPoint("TOPLEFT", 10, -5)
+    Flat(r.pill, { 1, 1, 1, 0.05 }, { 1, 1, 1, 0.12 })
+    r.range = FS(r.pill, 11)
+    r.range:SetPoint("CENTER")
+    r.text = FS(r, 12)
+    r.text:SetPoint("TOPLEFT", r.pill, "TOPRIGHT", 12, -3)
+    r.text:SetJustifyH("LEFT")
+    r.text:SetWordWrap(true)
+    r.text:SetSpacing(3)
+    return r
+end
+
+local function StepList(L, S)
+    for _, step in ipairs(S.guide.steps) do
+        local range = ClipRange(step, S.ranges)
+        if range then
+            local frac = Remaining(step, S.skill, S.ranges)
+            local shown = frac > 0 and frac or Remaining(step, 0, S.ranges)
+            local current = frac > 0 and S.skill >= step.from
+            local crafts, losers = StepCrafts(step)
+            for i, craft in ipairs(crafts) do
+                local r = Take(L, "step", MakeStep)
+                local first, last = i == 1, i == #crafts
+                local count = ceil(craft[1] * shown)
+                local text = format("|cffffffff%dx|r  %s", count, craft[2])
+                if first and current then text = text .. "     " .. ACCENT .. "you are here|r" end
+                text = text .. "\n" .. MatsText(craft.mats, shown)
+                if last and frac > 0 and #losers > 0 then
+                    text = text .. "\n" .. BLUE .. "Cheapest on your AH. Other option: " .. table.concat(losers, ", ") .. "|r"
+                end
+                if last and frac > 0 and step.note then
+                    text = text .. "\n" .. DIM .. step.note .. "|r"
+                end
+                r.range:SetText(first and range or "+")
+                r.text:SetWidth(L.width - 104)
+                r.text:SetText(text)
+                local isCurrent = current and first
+                r.bar:SetShown(current)
+                r.bg:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], current and 0.06 or 0)
+                if isCurrent then
+                    r.pill:SetBackdropBorderColor(C.accent[1], C.accent[2], C.accent[3], 1)
+                    r.range:SetTextColor(1, 0.9, 0.6)
+                else
+                    r.pill:SetBackdropBorderColor(1, 1, 1, 0.12)
+                    r.range:SetTextColor(C.text[1], C.text[2], C.text[3])
+                end
+                r.pill:SetShown(first)
+                r:SetAlpha(frac == 0 and 0.4 or 1)  -- steps you're past
+                Place(L, r, max(30, r.text:GetStringHeight() + 12), last and 6 or 0)
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Working out what to show
+---------------------------------------------------------------------------
 local currentProf
-local WIDTH, CONTENT_W = 720, 650
+
+local function Compute(prof)
+    local S = { prof = prof, guide = GUIDES[prof] }
+    S.skill, S.maxRank = GetSkill(prof)
+    S.ranges, S.label = GetRanges(prof, S.skill)
+    local rows = BuildShopping(prof, S.skill, S.ranges)
+    S.total, S.missing, S.left = 0, false, 0
+    local todo, done = {}, {}
+    for _, r in ipairs(rows) do
+        if r.cost then S.total = S.total + r.cost elseif r.buy > 0 then S.missing = true end
+        if r.buy > 0 then S.left = S.left + 1; tinsert(todo, r) else tinsert(done, r) end
+    end
+    for _, r in ipairs(done) do tinsert(todo, r) end  -- things you already have go last
+    S.rows = todo
+    return S
+end
+
+---------------------------------------------------------------------------
+-- The guide window
+---------------------------------------------------------------------------
+local frame, mainList, mainScroll
+local ahPanel, ahList, ahScroll
+local profButtons, chips = {}, {}
+local W, H, HEADER, SIDEBAR = 800, 620, 64, 56
+local LEFT = SIDEBAR + 16
+local MAIN_W = W - LEFT - 26
 
 local ICONS = {
     Leatherworking = "Interface\\Icons\\Trade_LeatherWorking",
@@ -244,243 +734,183 @@ local ICONS = {
     Cooking        = "Interface\\Icons\\INV_Misc_Food_15",
 }
 
-local COLS = { -- x, width, justify
-    { 0, 280, "LEFT" }, { 290, 55, "RIGHT" }, { 350, 55, "RIGHT" }, { 410, 55, "RIGHT" }, { 470, 180, "RIGHT" },
-}
+local function RenderMain(S)
+    local prof = S.prof
+    frame.icon:SetTexture(ICONS[prof])
+    frame.title:SetText(prof)
 
-local function GetRow(i)
-    local row = rowPool[i]
-    if not row then
-        row = CreateFrame("Frame", nil, content)
-        row:SetWidth(CONTENT_W)
-        row.cols = {}
-        for c, def in ipairs(COLS) do
-            local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            fs:SetPoint("TOPLEFT", row, "TOPLEFT", def[1], 0)
-            fs:SetWidth(def[2])
-            fs:SetJustifyH(def[3])
-            fs:SetWordWrap(false)
-            row.cols[c] = fs
-        end
-        row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.text:SetPoint("TOPLEFT")
-        row.text:SetJustifyH("LEFT")
-        row.text:SetWordWrap(true)
-        rowPool[i] = row
-    end
-    return row
-end
-
-local layout = { n = 0, y = 0 }
-
-local function Begin()
-    layout.n, layout.y = 0, 0
-end
-
-local function NextRow()
-    layout.n = layout.n + 1
-    local row = GetRow(layout.n)
-    row:ClearAllPoints()
-    row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -layout.y)
-    row:Show()
-    return row
-end
-
--- A wrapping line of text. indent in pixels, font object optional.
-local function Line(text, indent, font, gap)
-    local row = NextRow()
-    for _, fs in ipairs(row.cols) do fs:Hide() end
-    row.text:Show()
-    row.text:SetFontObject(font or "GameFontHighlightSmall")
-    row.text:ClearAllPoints()
-    row.text:SetPoint("TOPLEFT", row, "TOPLEFT", indent or 0, 0)
-    row.text:SetWidth(CONTENT_W - (indent or 0))
-    row.text:SetText(text)
-    local h = row.text:GetStringHeight() + (gap or 3)
-    row:SetHeight(h)
-    layout.y = layout.y + h
-end
-
-local function Columns(values, font)
-    local row = NextRow()
-    row.text:Hide()
-    for c, fs in ipairs(row.cols) do
-        fs:Show()
-        fs:SetFontObject(font or "GameFontHighlightSmall")
-        fs:SetText(values[c] or "")
-    end
-    row:SetHeight(15)
-    layout.y = layout.y + 15
-end
-
-local function Spacer(h)
-    layout.y = layout.y + (h or 8)
-end
-
-local function Finish()
-    for i = layout.n + 1, #rowPool do rowPool[i]:Hide() end
-    content:SetHeight(max(layout.y, 1))
-end
-
-local function MatsText(mats, frac)
-    local parts = {}
-    for _, m in ipairs(mats) do
-        local q = ceil(m[2] * frac)
-        local name = ItemName(m[1])
-        if m[3] then name = "|cffaaaaff" .. name .. "|r" end
-        tinsert(parts, q .. " " .. name)
-    end
-    return table.concat(parts, ", ")
-end
-
-local function Render()
-    if not frame or not frame:IsShown() then return end
-    local prof = currentProf
-    local guide = GUIDES[prof]
-    local skill, maxRank = GetSkill(prof)
-
-    for i, t in ipairs(tabs) do
-        if t.prof == prof and PanelTemplates_SetTab then PanelTemplates_SetTab(frame, i) end
-    end
-    if frame.headerIcon then frame.headerIcon:SetTexture(ICONS[prof]) end
-    if frame.title then frame.title:SetText(prof .. " Guide  |cff8f877a1-300|r") end
-    wipe(stepCache)
-
-    local ranges, bracketLabel = GetRanges(prof, skill)
-    local sel = GetSelection(prof)
-    for _, cb in ipairs(frame.bracketChecks or {}) do
-        if cb.key == "auto" then
-            cb:SetChecked(sel == nil)
-            cb.text:SetText("Auto |cff8f877a(" .. CurrentBracket(skill).key .. ")|r")
-        else
-            cb:SetChecked(sel ~= nil and sel[cb.key] == true)
-        end
-    end
-
-    local rows = BuildShopping(prof, skill, ranges)
-    local total, missing = 0, false
-    for _, r in ipairs(rows) do
-        if r.cost then total = total + r.cost elseif r.buy > 0 then missing = true end
-    end
-
-    local skillText = maxRank > 0 and format("%d / %d", skill, maxRank) or "|cffff5555not learned|r"
-    local src = AucReady() and "|cff55ff55Auctioneer live|r" or "|cffff5555Auctioneer not loaded|r"
-    summary:SetText(format("Skill: |cffffffff%s|r     Cost %s: %s%s     %s",
-        skillText, bracketLabel, Money(total), missing and " |cffff5555+?|r" or "", src))
-
-    Begin()
-
-    -- Shopping list
-    Line(format("|cffffd100Shopping List %s|r  |cff888888(what's left of this bracket from your skill, minus bags + bank)|r", bracketLabel), 0, "GameFontNormal", 5)
-    if #rows == 0 then
-        Line("|cff55ff55Nothing left to buy for " .. bracketLabel .. ".|r")
+    -- Skill and progress bar
+    if S.maxRank > 0 then
+        frame.skill:SetText(format("Skill  |cffffffff%d|r / %d", S.skill, S.maxRank))
+        frame.barFill:SetWidth(max(1, frame.barBg:GetWidth() * min(1, S.skill / 300)))
+        frame.barFill:Show()
     else
-        Columns({ "|cffffd100Item|r", "|cffffd100Need|r", "|cffffd100Have|r", "|cffffd100Buy|r", "|cffffd100Cost (cheapest)|r" })
-        for _, r in ipairs(rows) do
-            local info = ITEMS[r.id] or {}
-            local name = ItemName(r.id) .. (info.vendor and " |cff888888(vendor)|r" or "")
-            local haveCol = r.have >= r.need and ("|cff55ff55" .. r.have .. "|r") or tostring(r.have)
-            local cost
-            if r.buy == 0 then
-                cost = "|cff55ff55-|r"
-            else
-                cost = Money(r.cost)
-                if r.short and r.short > 0 and r.cost then cost = "|cffff9933*|r" .. cost end
-            end
-            Columns({ name, tostring(r.need), haveCol, r.buy > 0 and tostring(r.buy) or "|cff55ff550|r", cost })
-        end
-        Spacer(4)
-        Columns({ "|cffffd100Total|r", "", "", "", Money(total) })
-        Line("|cff888888Cost walks up the cheapest buyouts in your last Auctioneer scan. |cffff9933*|r|cff888888 = not enough listed, rest priced at market value. Vendor items are usually cheaper from the vendor.|r", 0, nil, 2)
+        frame.skill:SetText("|cffff6659Not learned|r")
+        frame.barFill:Hide()
     end
 
-    -- Steps
-    Spacer(10)
-    Line("|cffffd100Craft Steps|r", 0, "GameFontNormal", 5)
-    for _, step in ipairs(guide.steps) do
-      local range = ClipRange(step, ranges)
-      if range then
-        local frac = Remaining(step, skill, ranges)
-        local shown = frac > 0 and frac or Remaining(step, 0, ranges)
-        local current = frac > 0 and skill >= step.from
-        local crafts, losers = StepCrafts(step)
-        for i, craft in ipairs(crafts) do
-            local prefix
-            if i > 1 then
-                prefix = "            + "
-            elseif frac == 0 then
-                prefix = "|cff666666" .. range .. "|r  "
-            elseif current then
-                prefix = "|cff55ff55> " .. range .. "|r  "
-            else
-                prefix = "|cffffffff" .. range .. "|r  "
-            end
-            local count = ceil(craft[1] * shown)
-            local body = format("%dx %s  |cffbbbbbb(%s)|r", count, craft[2], MatsText(craft.mats, shown))
-            if frac == 0 then body = "|cff666666" .. body:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. "|r" end
-            if current and i == 1 then body = body .. "  |cff55ff55<- you are here|r" end
-            Line(prefix .. body, 0, nil, 1)
-        end
-        if #losers > 0 and frac > 0 then
-            Line("|cff88aaccCheapest on your AH. Other option: " .. table.concat(losers, ", ") .. "|r", 46, nil, 1)
-        end
-        if step.note and frac > 0 then
-            Line("|cffaaaaaa" .. step.note .. "|r", 46, nil, 4)
+    -- Cost to finish the selected range
+    frame.costLabel:SetText("TO BUY FOR " .. S.label)
+    frame.cost:SetText(Money(S.total) .. (S.missing and (WARN .. " +?|r") or ""))
+    frame.source:SetText(AucReady() and (GOOD .. "Auctioneer prices|r") or "|cffff6659Auctioneer not loaded|r")
+
+    -- Sidebar
+    for _, b in ipairs(profButtons) do
+        local on = b.prof == prof
+        local _, maxR = GetSkill(b.prof)
+        b.mark:SetShown(on)
+        b:SetBackdropBorderColor(on and C.accent[1] or C.border[1], on and C.accent[2] or C.border[2], on and C.accent[3] or C.border[3], 1)
+        b.icon:SetDesaturated(not on and maxR == 0)
+        b.icon:SetAlpha((on or maxR > 0) and 1 or 0.5)
+    end
+
+    -- Skill range chips
+    local sel = GetSelection(prof)
+    for _, chip in ipairs(chips) do
+        if chip.key == "auto" then
+            chip:SetLabel("Auto  " .. DIM .. CurrentBracket(S.skill).key .. "|r")
+            chip:SetSelected(sel == nil)
+        elseif chip.key == "ah" then
+            chip:SetSelected(db.ahPanel)
         else
-            Spacer(3)
+            chip:SetSelected(sel ~= nil and sel[chip.key] == true)
         end
-      end
     end
-    Line("|cff888888Blue items are intermediates you craft earlier in the guide.|r", 0, nil, 2)
 
-    -- Tips
-    Spacer(10)
-    Line("|cffffd100Trainers & Tips|r", 0, "GameFontNormal", 5)
-    for _, tip in ipairs(guide.tips) do Line("- " .. tip, 0, nil, 4) end
+    local L = mainList
+    BeginList(L)
+    Heading(L, "Shopping list", "What's left of " .. S.label .. " from your skill, minus bags and bank")
+    ShopList(L, S)
+    if #S.rows > 0 then
+        Text(L, DIM .. "Click an item while the auction house is open to search for it. Shift-click to link it. "
+            .. "Cost walks up the cheapest buyouts in your last Auctioneer scan. " .. WARN .. "*|r" .. DIM
+            .. " = not enough listed, the rest is priced at market value.|r", 11, 4, 4)
+    end
 
-    Finish()
+    Heading(L, "Steps", MATE .. "Blue|r" .. DIM .. " = made earlier in the guide|r", 14)
+    StepList(L, S)
+
+    Heading(L, "Trainers and tips", nil, 14)
+    for _, tip in ipairs(S.guide.tips) do Text(L, ACCENT .. "-|r  " .. tip, 12, 6, 6) end
+    EndList(L)
+end
+
+---------------------------------------------------------------------------
+-- The shopping list panel next to the auction house
+---------------------------------------------------------------------------
+local AH_W = 340
+
+local function RenderAH(S)
+    ahPanel.icon:SetTexture(ICONS[S.prof])
+    ahPanel.sub:SetText(S.prof .. DIM .. "  ·  " .. S.label .. "|r")
+    ahPanel.cost:SetText(Money(S.total) .. (S.missing and (WARN .. " +?|r") or ""))
+    ahPanel.left:SetText(S.left == 0 and (GOOD .. "Everything bought|r")
+        or (DIM .. S.left .. (S.left == 1 and " item" or " items") .. " to buy|r"))
+    local L = ahList
+    BeginList(L)
+    ShopList(L, S)
+    EndList(L)
+end
+
+local Render -- defined below
+
+local function CreateAHPanel()
+    ahPanel = CreateFrame("Frame", "ForeverProfGuideAHPanel", UIParent, "BackdropTemplate")
+    Flat(ahPanel, C.bg)
+    ahPanel:SetSize(AH_W, 440)
+    ahPanel:SetFrameStrata("HIGH")
+    ahPanel:EnableMouse(true)
+    ahPanel:Hide()
+
+    ahPanel.icon = ahPanel:CreateTexture(nil, "ARTWORK")
+    ahPanel.icon:SetSize(30, 30)
+    ahPanel.icon:SetPoint("TOPLEFT", 12, -12)
+    ahPanel.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    local title = FS(ahPanel, 14, C.accent)
+    title:SetPoint("TOPLEFT", ahPanel.icon, "TOPRIGHT", 10, -1)
+    title:SetText("Shopping list")
+    ahPanel.sub = FS(ahPanel, 11, C.text)
+    ahPanel.sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
+
+    local close = TextButton(ahPanel, "x", 13)
+    close:SetSize(22, 22)
+    close:SetPoint("TOPRIGHT", -8, -8)
+    close:SetScript("OnClick", function() ahPanel:Hide() end)
+    close:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Hide until you next open the auction house")
+        GameTooltip:AddLine("/fpg ah turns this panel off for good", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    close:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    local line = Fill(ahPanel, "ARTWORK", C.border)
+    line:SetHeight(1)
+    line:SetPoint("TOPLEFT", 1, -52)
+    line:SetPoint("TOPRIGHT", -1, -52)
+
+    ahPanel.left = FS(ahPanel, 12)
+    ahPanel.left:SetPoint("TOPLEFT", 14, -62)
+    ahPanel.cost = FS(ahPanel, 14)
+    ahPanel.cost:SetPoint("TOPRIGHT", -14, -60)
+    local hint = FS(ahPanel, 11, C.dim)
+    hint:SetPoint("TOPLEFT", 14, -82)
+    hint:SetText("Click an item to search for it  ·  Shift-click to link")
+
+    ahScroll, ahList = nil, nil
+    local sf, content = MakeScroll(ahPanel, AH_W - 34)
+    sf:SetPoint("TOPLEFT", 10, -102)
+    sf:SetPoint("BOTTOMRIGHT", -24, 44)
+    ahScroll = sf
+    ahList = NewList(content, AH_W - 34, true)
+
+    local open = TextButton(ahPanel, "Open full guide")
+    open:SetPoint("BOTTOMLEFT", 10, 12)
+    open:SetScript("OnClick", function()
+        if not (frame and frame:IsShown()) then SlashCmdList.FOREVERPROFGUIDE("") end
+    end)
+    local refresh = TextButton(ahPanel, "Refresh")
+    refresh:SetPoint("BOTTOMRIGHT", -10, 12)
+    refresh:SetScript("OnClick", function() Render() end)
+end
+
+local function ShowAHPanel()
+    if not db.ahPanel then return end
+    local ahFrame = AHFrame()
+    if not ahFrame then return end
+    if not ahPanel then CreateAHPanel() end
+    ahPanel:ClearAllPoints()
+    ahPanel:SetPoint("TOPLEFT", ahFrame, "TOPRIGHT", 4, 0)
+    ahPanel:SetHeight(max(380, min(640, ahFrame:GetHeight() or 440)))
+    ahPanel:Show()
+    Render()
+end
+
+---------------------------------------------------------------------------
+-- Drawing both windows
+---------------------------------------------------------------------------
+Render = function()
+    local mainShown = frame and frame:IsShown()
+    local ahShown = ahPanel and ahPanel:IsShown()
+    if not (mainShown or ahShown) or not GUIDES[currentProf or ""] then return end
+    wipe(stepCache)
+    local S = Compute(currentProf)
+    if mainShown then RenderMain(S) end
+    if ahShown then RenderAH(S) end
 end
 
 local function SelectProf(prof)
     currentProf = prof
     db.prof = prof
-    if scroll then scroll:SetVerticalScroll(0) end
+    if mainScroll then mainScroll:SetVerticalScroll(0) end
+    if ahScroll then ahScroll:SetVerticalScroll(0) end
     Render()
-end
-
--- Forever theme, same colours and borders as LFG Inbox / ForeverLFG
-local THEME = {
-    backing = { 0.025, 0.022, 0.018, 0.97 },
-    inset   = { 0, 0, 0, 0.55 },
-    border  = { 0.70, 0.56, 0.22, 1 },
-    divider = { 0.55, 0.39, 0.12, 1 },
-}
-local WINDOW_BACKDROP = {
-    bgFile = "Interface\\Buttons\\WHITE8X8",
-    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-    edgeSize = 24,
-    insets = { left = 5, right = 5, top = 5, bottom = 5 },
-}
-local INSET_BACKDROP = {
-    bgFile = "Interface\\Buttons\\WHITE8X8",
-    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-    edgeSize = 12,
-    insets = { left = 3, right = 3, top = 3, bottom = 3 },
-}
-
-local function CreateTab(i)
-    local name = "ForeverProfGuideFrameTab" .. i
-    for _, template in ipairs({ "CharacterFrameTabButtonTemplate", "PanelTabButtonTemplate" }) do
-        local ok, tab = pcall(CreateFrame, "Button", name, frame, template)
-        if ok and tab then return tab end
-    end
 end
 
 local function CreateUI()
     frame = CreateFrame("Frame", "ForeverProfGuideFrame", UIParent, "BackdropTemplate")
-    frame:SetBackdrop(WINDOW_BACKDROP)
-    frame:SetBackdropColor(unpack(THEME.backing))
-    frame:SetSize(WIDTH, 600)
+    Flat(frame, C.bg)
+    frame:SetSize(W, H)
     frame:SetFrameStrata("HIGH")
     frame:SetToplevel(true)
     frame:SetMovable(true)
@@ -500,125 +930,145 @@ local function CreateUI()
     end
     tinsert(UISpecialFrames, "ForeverProfGuideFrame")
 
-    -- Header: profession icon, gold title, status line, refresh + close
-    local icon = frame:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(26, 26)
-    icon:SetPoint("TOPLEFT", 16, -13)
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    frame.headerIcon = icon
-    local iconBorder = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-    iconBorder:SetPoint("TOPLEFT", icon, -3, 3)
-    iconBorder:SetPoint("BOTTOMRIGHT", icon, 3, -3)
-    iconBorder:SetBackdrop({ edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10 })
-    iconBorder:SetBackdropBorderColor(unpack(THEME.border))
+    -- Header: icon, profession, skill bar, cost, close
+    frame.icon = frame:CreateTexture(nil, "ARTWORK")
+    frame.icon:SetSize(36, 36)
+    frame.icon:SetPoint("TOPLEFT", 14, -14)
+    frame.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    frame.title = FS(frame, 17)
+    frame.title:SetPoint("TOPLEFT", frame.icon, "TOPRIGHT", 12, -1)
+    frame.skill = FS(frame, 11, C.dim)
+    frame.skill:SetPoint("TOPLEFT", frame.title, "BOTTOMLEFT", 0, -4)
+    frame.barBg = Fill(frame, "ARTWORK", { 1, 1, 1, 0.08 })
+    frame.barBg:SetSize(180, 4)
+    frame.barBg:SetPoint("LEFT", frame.skill, "RIGHT", 10, 0)
+    frame.barFill = Fill(frame, "OVERLAY", C.accent)
+    frame.barFill:SetHeight(4)
+    frame.barFill:SetPoint("LEFT", frame.barBg, "LEFT")
 
-    frame.title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    frame.title:SetPoint("LEFT", icon, "RIGHT", 10, 6)
+    local close = TextButton(frame, "x", 14)
+    close:SetSize(24, 24)
+    close:SetPoint("TOPRIGHT", -12, -12)
+    close:SetScript("OnClick", function() frame:Hide() end)
 
-    summary = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    summary:SetPoint("TOPLEFT", frame.title, "BOTTOMLEFT", 0, -2)
-    summary:SetJustifyH("LEFT")
+    frame.cost = FS(frame, 16)
+    frame.cost:SetPoint("TOPRIGHT", close, "TOPLEFT", -16, -2)
+    frame.costLabel = FS(frame, 10, C.dim)
+    frame.costLabel:SetPoint("BOTTOMRIGHT", frame.cost, "TOPRIGHT", 0, 3)
+    frame.source = FS(frame, 10, C.dim)
+    frame.source:SetPoint("TOPRIGHT", frame.cost, "BOTTOMRIGHT", 0, -4)
 
-    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -5, -5)
+    local headLine = Fill(frame, "ARTWORK", C.border)
+    headLine:SetHeight(1)
+    headLine:SetPoint("TOPLEFT", 1, -HEADER)
+    headLine:SetPoint("TOPRIGHT", -1, -HEADER)
 
-    local refresh = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    refresh:SetSize(64, 22)
-    refresh:SetPoint("RIGHT", close, "LEFT", -2, 0)
-    refresh:SetText("Refresh")
-    refresh:SetScript("OnClick", Render)
-    summary:SetPoint("RIGHT", refresh, "LEFT", -8, 0)
-    summary:SetWordWrap(false)
+    -- Sidebar with a button per profession
+    local side = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+    side:SetPoint("TOPLEFT", 1, -HEADER - 1)
+    side:SetPoint("BOTTOMLEFT", 1, 1)
+    side:SetWidth(SIDEBAR)
+    side:SetBackdrop({ bgFile = WHITE })
+    side:SetBackdropColor(C.side[1], C.side[2], C.side[3], 1)
+    local sideLine = Fill(frame, "ARTWORK", C.border)
+    sideLine:SetWidth(1)
+    sideLine:SetPoint("TOPLEFT", side, "TOPRIGHT")
+    sideLine:SetPoint("BOTTOMLEFT", side, "BOTTOMRIGHT")
 
-    local divider = frame:CreateTexture(nil, "BORDER")
-    divider:SetColorTexture(unpack(THEME.divider))
-    divider:SetHeight(1)
-    divider:SetPoint("TOPLEFT", 14, -48)
-    divider:SetPoint("TOPRIGHT", -14, -48)
+    for i, prof in ipairs(ORDER) do
+        local b = CreateFrame("Button", nil, side, "BackdropTemplate")
+        Flat(b, { 0, 0, 0, 0.4 })
+        b:SetSize(38, 38)
+        b:SetPoint("TOP", side, "TOP", 0, -10 - (i - 1) * 46)
+        b.prof = prof
+        b.icon = b:CreateTexture(nil, "ARTWORK")
+        b.icon:SetPoint("TOPLEFT", 2, -2)
+        b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+        b.icon:SetTexture(ICONS[prof])
+        b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        local hl = Fill(b, "HIGHLIGHT", { 1, 1, 1, 0.15 })
+        hl:SetAllPoints(b.icon)
+        b.mark = Fill(side, "OVERLAY", C.accent)
+        b.mark:SetSize(3, 38)
+        b.mark:SetPoint("TOPLEFT", side, "TOPLEFT", 0, -10 - (i - 1) * 46)
+        b:SetScript("OnClick", function()
+            PlaySound(SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB or 841)
+            SelectProf(prof)
+        end)
+        b:SetScript("OnEnter", function(self)
+            local rank, maxR = GetSkill(prof)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(prof)
+            GameTooltip:AddLine(maxR > 0 and format("Skill %d / %d", rank, maxR) or "Not learned", 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        profButtons[#profButtons + 1] = b
+    end
 
-    -- Content panel
-    local panel = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-    panel:SetBackdrop(INSET_BACKDROP)
-    panel:SetBackdropColor(unpack(THEME.inset))
-    panel:SetBackdropBorderColor(unpack(THEME.border))
-    panel:SetPoint("TOPLEFT", 14, -84)
-
-    -- Bracket selector, saved per profession
-    local bracketLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    bracketLabel:SetPoint("TOPLEFT", 18, -62)
-    bracketLabel:SetText("BRACKET")
-    frame.bracketChecks = {}
-    local prevB = bracketLabel
+    -- Toolbar: skill range chips, and the auction house panel switch on the right
+    local rangeLabel = FS(frame, 11, C.dim)
+    rangeLabel:SetPoint("TOPLEFT", LEFT, -HEADER - 18)
+    rangeLabel:SetText("SKILL RANGE")
+    local prev = rangeLabel
     local entries = { { key = "auto" } }
     for _, b in ipairs(BRACKETS) do tinsert(entries, { key = b.key }) end
     for _, e in ipairs(entries) do
-        local cb = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
-        cb:SetSize(24, 24)
-        cb:SetPoint("LEFT", prevB, "RIGHT", prevB == bracketLabel and 6 or 8, prevB == bracketLabel and 0 or -1)
-        cb.key = e.key
-        cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        cb.text:SetPoint("LEFT", cb, "RIGHT", 0, 1)
-        cb.text:SetText(e.key == "auto" and "Auto" or e.key)
-        cb:SetHitRectInsets(0, -60, 0, 0)
-        cb:SetScript("OnClick", function(self)
+        local chip = MakeChip(frame)
+        chip.key = e.key
+        chip:SetLabel(e.key == "auto" and "Auto" or e.key)
+        chip:SetPoint("LEFT", prev, "RIGHT", prev == rangeLabel and 10 or 6, 0)
+        chip:SetScript("OnClick", function()
             if e.key == "auto" then
                 db.bracket[currentProf] = nil
             else
                 local sel = GetSelection(currentProf) or {}
-                sel[e.key] = self:GetChecked() and true or nil
+                sel[e.key] = (not sel[e.key]) or nil
                 db.bracket[currentProf] = next(sel) and sel or nil
             end
-            if scroll then scroll:SetVerticalScroll(0) end
+            if mainScroll then mainScroll:SetVerticalScroll(0) end
             Render()
         end)
-        cb:SetScript("OnEnter", function(self)
+        chip:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             if e.key == "auto" then
                 GameTooltip:AddLine("Auto")
-                GameTooltip:AddLine("Follow your skill: shows the bracket you're in now. Ticking any bracket turns this off.", 1, 1, 1, true)
+                GameTooltip:AddLine("Follow your skill: shows the range you're in now. Picking any range turns this off.", 1, 1, 1, true)
             else
                 GameTooltip:AddLine("Skill " .. e.key)
-                GameTooltip:AddLine("Tick as many brackets as you like - the shopping list and steps cover all of them. Remembered per profession.", 1, 1, 1, true)
+                GameTooltip:AddLine("Pick as many ranges as you like. The shopping list and steps cover all of them. Remembered per profession.", 1, 1, 1, true)
             end
             GameTooltip:Show()
         end)
-        cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        tinsert(frame.bracketChecks, cb)
-        prevB = cb.text
+        chip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        chips[#chips + 1] = chip
+        prev = chip
     end
-    panel:SetPoint("BOTTOMRIGHT", -14, 14)
 
-    scroll = CreateFrame("ScrollFrame", "ForeverProfGuideScroll", panel, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 8, -8)
-    scroll:SetPoint("BOTTOMRIGHT", -28, 8)
-    content = CreateFrame("Frame", nil, scroll)
-    content:SetSize(CONTENT_W, 1)
-    scroll:SetScrollChild(content)
+    local ahChip = MakeChip(frame)
+    ahChip.key = "ah"
+    ahChip:SetLabel("List at auction house")
+    ahChip:SetPoint("TOPRIGHT", -26, -HEADER - 13)
+    ahChip:SetScript("OnClick", function()
+        db.ahPanel = not db.ahPanel
+        if db.ahPanel then ShowAHPanel() elseif ahPanel then ahPanel:Hide() end
+        Render()
+    end)
+    ahChip:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Shopping list at the auction house")
+        GameTooltip:AddLine("Shows this profession's shopping list next to the auction house window. Click an item there to search for it.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    ahChip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    chips[#chips + 1] = ahChip
 
-    -- Profession tabs along the bottom edge, like the Character frame
-    local prev
-    for i, prof in ipairs(ORDER) do
-        local tab = CreateTab(i)
-        if tab then
-            tab:SetID(i)
-            tab:SetText(prof)
-            tab.prof = prof
-            if PanelTemplates_TabResize then pcall(PanelTemplates_TabResize, tab, 0) end
-            if prev then
-                tab:SetPoint("LEFT", prev, "RIGHT", -15, 0)
-            else
-                tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 12, 4)
-            end
-            tab:SetScript("OnClick", function()
-                PlaySound(SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB or 841)
-                SelectProf(prof)
-            end)
-            tabs[#tabs + 1] = tab
-            prev = tab
-        end
-    end
-    frame.Tabs = tabs
-    if PanelTemplates_SetNumTabs then PanelTemplates_SetNumTabs(frame, #tabs) end
+    -- Content
+    local sf, content = MakeScroll(frame, MAIN_W)
+    sf:SetPoint("TOPLEFT", LEFT, -HEADER - 46)
+    sf:SetPoint("BOTTOMRIGHT", -26, 12)
+    mainScroll = sf
+    mainList = NewList(content, MAIN_W, false)
 
     frame:SetScript("OnShow", function()
         if SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPEN then PlaySound(SOUNDKIT.IG_MAINMENU_OPEN) end
@@ -643,18 +1093,20 @@ end
 ---------------------------------------------------------------------------
 local pending = false
 local function QueueRender()
-    if pending or not frame or not frame:IsShown() then return end
+    if pending then return end
+    if not ((frame and frame:IsShown()) or (ahPanel and ahPanel:IsShown())) then return end
     pending = true
     C_Timer.After(0.5, function() pending = false; Render() end)
 end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
-ev:SetScript("OnEvent", function(self, event, arg1)
+ev:SetScript("OnEvent", function(self, event)
     if event == "PLAYER_LOGIN" then
         ForeverProfGuideDB = ForeverProfGuideDB or {}
         db = ForeverProfGuideDB
         db.bracket = db.bracket or {}
+        if db.ahPanel == nil then db.ahPanel = true end
         currentProf = db.prof
         if not GUIDES[currentProf or ""] then
             currentProf = ORDER[1]
@@ -665,8 +1117,16 @@ ev:SetScript("OnEvent", function(self, event, arg1)
         self:RegisterEvent("BAG_UPDATE")
         self:RegisterEvent("BANKFRAME_CLOSED")
         self:RegisterEvent("SKILL_LINES_CHANGED")
+        self:RegisterEvent("AUCTION_HOUSE_SHOW")
         self:RegisterEvent("AUCTION_HOUSE_CLOSED")
         self:RegisterEvent("TRADE_SKILL_SHOW")
+        self:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+    elseif event == "AUCTION_HOUSE_SHOW" then
+        -- The auction house window finishes opening after this event
+        C_Timer.After(0, ShowAHPanel)
+    elseif event == "AUCTION_HOUSE_CLOSED" then
+        if ahPanel then ahPanel:Hide() end
+        QueueRender()
     elseif event == "TRADE_SKILL_SHOW" then
         if frame and frame:IsShown() and GetTradeSkillLine then
             local name = GetTradeSkillLine()
@@ -682,6 +1142,13 @@ SLASH_FOREVERPROFGUIDE1 = "/fpg"
 SLASH_FOREVERPROFGUIDE2 = "/profguide"
 SlashCmdList.FOREVERPROFGUIDE = function(msg)
     msg = (msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if msg == "ah" then
+        db.ahPanel = not db.ahPanel
+        print("|cffffc740Forever Prof Guide:|r shopping list at the auction house " .. (db.ahPanel and "on" or "off") .. ".")
+        if db.ahPanel then ShowAHPanel() elseif ahPanel then ahPanel:Hide() end
+        Render()
+        return
+    end
     local pick
     if msg ~= "" then
         for _, p in ipairs(ORDER) do

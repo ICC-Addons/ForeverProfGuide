@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Forever Prof Guide
 ## Notes: 1-300 leveling steps and shopping lists for Leatherworking, Blacksmithing, Engineering, Alchemy, Tailoring, Enchanting and Cooking, priced live from Auctioneer.
-## Version: 1.3.0
+## Version: 1.4.0
 ## OptionalDeps: Auc-Advanced
 ## SavedVariables: ForeverProfGuideDB
 
