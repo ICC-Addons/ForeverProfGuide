@@ -43,6 +43,14 @@ ns.ITEMS = {
     [3860] = { name = "Mithril Bar" },
     [12359] = { name = "Thorium Bar" },
     [2880] = { name = "Weak Flux", vendor = true },
+    [3576] = { name = "Tin Bar" },
+    [2770] = { name = "Copper Ore" },
+    [2771] = { name = "Tin Ore" },
+    [2775] = { name = "Silver Ore" },
+    [2772] = { name = "Iron Ore" },
+    [3858] = { name = "Mithril Ore" },
+    [10620] = { name = "Thorium Ore" },
+    [3857] = { name = "Coal" },
     [1206] = { name = "Moss Agate" },
     [3864] = { name = "Citrine" },
     [7909] = { name = "Aquamarine" },
@@ -142,7 +150,28 @@ ns.ITEMS = {
     [14048] = { name = "Bolt of Runecloth" },
 }
 
-ns.ORDER = { "Leatherworking", "Blacksmithing", "Engineering", "Alchemy", "Tailoring", "Enchanting", "Cooking" }
+ns.ORDER = { "Leatherworking", "Blacksmithing", "Engineering", "Alchemy", "Tailoring", "Enchanting", "Cooking",
+    "First Aid", "Mining", "Herbalism", "Skinning" }
+
+-- Materials you can make yourself, for the "cheaper to make" hints on the shopping list.
+-- makes = how many one craft gives (default 1); skill = what the recipe needs.
+ns.RECIPES = {
+    [2996]  = { prof = "Tailoring", skill = 1,   mats = { { 2589, 2 } } },   -- Bolt of Linen Cloth
+    [2997]  = { prof = "Tailoring", skill = 75,  mats = { { 2592, 3 } } },   -- Bolt of Woolen Cloth
+    [4305]  = { prof = "Tailoring", skill = 125, mats = { { 4306, 4 } } },   -- Bolt of Silk Cloth
+    [4339]  = { prof = "Tailoring", skill = 175, mats = { { 4338, 5 } } },   -- Bolt of Mageweave
+    [14048] = { prof = "Tailoring", skill = 250, mats = { { 14047, 5 } } },  -- Bolt of Runecloth
+    [2318]  = { prof = "Leatherworking", skill = 1,   mats = { { 2934, 3 } } }, -- Light Leather
+    [2319]  = { prof = "Leatherworking", skill = 100, mats = { { 2318, 4 } } }, -- Medium Leather
+    [4234]  = { prof = "Leatherworking", skill = 125, mats = { { 2319, 5 } } }, -- Heavy Leather
+    [2840]  = { prof = "Mining", skill = 1,   mats = { { 2770, 1 } } },             -- Copper Bar
+    [2841]  = { prof = "Mining", skill = 65,  makes = 2, mats = { { 2840, 1 }, { 3576, 1 } } }, -- Bronze Bar
+    [2842]  = { prof = "Mining", skill = 75,  mats = { { 2775, 1 } } },             -- Silver Bar
+    [3575]  = { prof = "Mining", skill = 125, mats = { { 2772, 1 } } },             -- Iron Bar
+    [3859]  = { prof = "Mining", skill = 165, mats = { { 3575, 1 }, { 3857, 1 } } }, -- Steel Bar
+    [3860]  = { prof = "Mining", skill = 175, mats = { { 3858, 1 } } },             -- Mithril Bar
+    [12359] = { prof = "Mining", skill = 250, mats = { { 10620, 1 } } },            -- Thorium Bar
+}
 
 ns.GUIDES = {
     ---------------------------------------------------------------------------
@@ -462,6 +491,83 @@ ns.GUIDES = {
                 { { 72, "Filet of Redgill", mats = { { 13758, 72 } } } } },
               note = "Hand in the quest items to Dirge Quikcleave in Gadgetzan for Artisan Cooking." },
             { from = 285, to = 300, crafts = { { 18, "Nightfin Soup", mats = { { 13759, 18 }, { 159, 18 } } } } },
+        },
+    },
+    ---------------------------------------------------------------------------
+    ["First Aid"] = {
+        tips = {
+            "First Aid doesn't use a profession slot - every character can learn it.",
+            "Journeyman (past 75, lvl 10): any First Aid trainer.",
+            "Expert (past 150): at 125, buy Expert First Aid - Under Wraps from Deneb Walker (Stromgarde Keep, Arathi Highlands) or Balai Lok'Wein (Brackenwall Village, Dustwallow Marsh). They also sell the Mageweave bandage manuals.",
+            "Artisan (past 225, lvl 35): the Triage quest from Doctor Gustaf VanHowzen (Theramore) or Doctor Gregory Victor (Hammerfall, Arathi). They teach the Runecloth bandages after it.",
+            "Counts are based on the Classic routes. Bandages go green near the end of each step, so make a few more if you stop getting points.",
+        },
+        steps = {
+            { from = 1, to = 40, crafts = { { 45, "Linen Bandage", mats = { { 2589, 45 } } } } },
+            { from = 40, to = 80, crafts = { { 50, "Heavy Linen Bandage", mats = { { 2589, 100 } } } },
+              note = "Learn Journeyman first - no points above 75 until you do." },
+            { from = 80, to = 115, crafts = { { 40, "Wool Bandage", mats = { { 2592, 40 } } } } },
+            { from = 115, to = 150, crafts = { { 40, "Heavy Wool Bandage", mats = { { 2592, 80 } } } },
+              note = "Buy the Expert First Aid book at 125 so you're ready at 150." },
+            { from = 150, to = 180, crafts = { { 35, "Silk Bandage", mats = { { 4306, 35 } } } },
+              note = "Read the Expert book first - no points above 150 until you do." },
+            { from = 180, to = 210, crafts = { { 35, "Heavy Silk Bandage", mats = { { 4306, 70 } } } } },
+            { from = 210, to = 240, crafts = { { 35, "Mageweave Bandage", mats = { { 4338, 35 } } } },
+              note = "Manual from the Expert book vendors. Do the Triage quest at 225 - no points above 225 until you do." },
+            { from = 240, to = 260, crafts = { { 25, "Heavy Mageweave Bandage", mats = { { 4338, 50 } } } } },
+            { from = 260, to = 290, crafts = { { 35, "Runecloth Bandage", mats = { { 14047, 35 } } } } },
+            { from = 290, to = 300, crafts = { { 15, "Heavy Runecloth Bandage", mats = { { 14047, 30 } } } } },
+        },
+    },
+    ---------------------------------------------------------------------------
+    -- Gathering professions: where to go, no shopping list
+    Mining = {
+        gathering = true,
+        tips = {
+            "Buy a Mining Pick from a Trade Supplies vendor, and turn on Find Minerals.",
+            "Journeyman at 50 (lvl 10), Expert at 125 (lvl 20), Artisan at 200 (lvl 35): any Mining trainer.",
+            "Smelting gives points too: Copper (1), Tin and Bronze (65), Silver (75), Iron (125), Gold (155), Steel (165), Mithril (175), Truesilver (230), Thorium (250).",
+            "Nodes go grey but keep giving ore - you just stop getting points. Move on when most are green.",
+        },
+        steps = {
+            { from = 1, to = 65, text = "Copper veins in the starting zones: Durotar, Mulgore, Tirisfal Glades, Elwynn Forest, Dun Morogh, Darkshore." },
+            { from = 65, to = 125, text = "Tin veins (and some Silver): Redridge Mountains, Westfall, Wetlands, The Barrens, Stonetalon Mountains, Hillsbrad Foothills, Ashenvale." },
+            { from = 125, to = 175, text = "Iron deposits (and some Gold): Arathi Highlands, Desolace, Stranglethorn Vale, Thousand Needles, Alterac Mountains, Dustwallow Marsh." },
+            { from = 175, to = 245, text = "Mithril deposits (Truesilver from 230): The Hinterlands, Searing Gorge, Badlands, Tanaris, Felwood, Azshara." },
+            { from = 245, to = 300, text = "Small Thorium veins, then Rich Thorium from 275: Un'Goro Crater, Winterspring, Burning Steppes, Silithus, Eastern Plaguelands." },
+        },
+    },
+    Herbalism = {
+        gathering = true,
+        tips = {
+            "No tool needed. Turn on Find Herbs.",
+            "Journeyman at 50 (lvl 10), Expert at 125 (lvl 20), Artisan at 200 (lvl 35): any Herbalism trainer.",
+            "Herbs need this skill to pick: Peacebloom/Silverleaf 1, Earthroot 15, Mageroyal 50, Briarthorn 70, Stranglekelp 85, Bruiseweed 100, Wild Steelbloom 115, Kingsblood 125, Liferoot 150, Fadeleaf 160, Goldthorn 170, Khadgar's Whisker 185, Firebloom 205, Purple Lotus 210, Sungrass 230, Blindweed 235, Ghost Mushroom 245, Gromsblood 250, Golden Sansam 260, Dreamfoil 270, Mountain Silversage 280, Plaguebloom 285, Icecap 290, Black Lotus 300.",
+        },
+        steps = {
+            { from = 1, to = 50, text = "Peacebloom, Silverleaf and Earthroot in the starting zones: Durotar, Mulgore, Tirisfal Glades, Elwynn Forest, Dun Morogh, Teldrassil." },
+            { from = 50, to = 100, text = "Mageroyal and Briarthorn: The Barrens, Westfall, Darkshore, Silverpine Forest, Loch Modan." },
+            { from = 100, to = 150, text = "Bruiseweed, Wild Steelbloom and Kingsblood (Stranglekelp along the coast): Wetlands, Hillsbrad Foothills, Ashenvale, Stonetalon Mountains, Redridge Mountains, Duskwood." },
+            { from = 150, to = 205, text = "Liferoot, Fadeleaf, Goldthorn and Khadgar's Whisker: Arathi Highlands, Stranglethorn Vale, Dustwallow Marsh, Swamp of Sorrows, Alterac Mountains." },
+            { from = 205, to = 230, text = "Firebloom and Purple Lotus: Tanaris, Searing Gorge, Badlands, Feralas, The Hinterlands." },
+            { from = 230, to = 285, text = "Sungrass, Blindweed, Gromsblood, Golden Sansam, Dreamfoil and Mountain Silversage: Felwood, Un'Goro Crater, Azshara, Feralas, The Hinterlands, Burning Steppes." },
+            { from = 285, to = 300, text = "Plaguebloom and Icecap: Eastern and Western Plaguelands, Felwood, Winterspring." },
+        },
+    },
+    Skinning = {
+        gathering = true,
+        tips = {
+            "Buy a Skinning Knife from a Trade Supplies vendor.",
+            "Journeyman at 50 (lvl 10), Expert at 125 (lvl 20), Artisan at 200 (lvl 35): any Skinning trainer.",
+            "Which beasts you can skin: up to level 10 from skill 1; levels 11-20 need (level - 10) x 10; above 20 they need level x 5. A level 40 beast needs 200.",
+            "You get points until the corpse is grey to you - skin beasts close to your limit.",
+        },
+        steps = {
+            { from = 1, to = 75, text = "Beasts level 1-15 (Light Leather): Durotar, The Barrens, Mulgore, Elwynn Forest, Westfall, Loch Modan, Darkshore." },
+            { from = 75, to = 150, text = "Beasts level 15-30 (Light and Medium Leather): The Barrens, Stonetalon Mountains, Wetlands, Hillsbrad Foothills, Ashenvale, Redridge Mountains, Duskwood." },
+            { from = 150, to = 205, text = "Beasts level 30-41 (Heavy Leather): Arathi Highlands, Stranglethorn Vale, Thousand Needles, Desolace, Dustwallow Marsh." },
+            { from = 205, to = 260, text = "Beasts level 41-52 (Thick Leather): Feralas, Tanaris, The Hinterlands, Badlands, Un'Goro Crater." },
+            { from = 260, to = 300, text = "Beasts level 52-60 (Rugged Leather): Un'Goro Crater, Winterspring, Burning Steppes, Silithus, Western and Eastern Plaguelands." },
         },
     },
 }

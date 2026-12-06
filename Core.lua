@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-local ITEMS, GUIDES, ORDER = ns.ITEMS, ns.GUIDES, ns.ORDER
+local ITEMS, GUIDES, ORDER, RECIPES = ns.ITEMS, ns.GUIDES, ns.ORDER, ns.RECIPES
 
 local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 local tinsert, tsort, format = table.insert, table.sort, string.format
@@ -197,6 +197,21 @@ local function StepCrafts(step)
     return crafts, losers
 end
 
+-- Cost to make count of an item yourself from its recipe's materials at AH
+-- prices. Returns total, crafts, recipe (nil if it has no recipe or no prices).
+local function MakeCost(id, count)
+    local r = RECIPES[id]
+    if not r or count <= 0 then return nil end
+    local crafts = ceil(count / (r.makes or 1))
+    local total = 0
+    for _, m in ipairs(r.mats) do
+        local cost = PriceFor(m[1], crafts * m[2])
+        if not cost then return nil end
+        total = total + cost
+    end
+    return total, crafts, r
+end
+
 local function BuildShopping(prof, skill, ranges)
     local need, order = {}, {}
     local function add(id, n)
@@ -220,7 +235,14 @@ local function BuildShopping(prof, skill, ranges)
             local have = GetItemCount and GetItemCount(id, true) or 0
             local buy = max(0, need[id] - have)
             local cost, low, listed, short = PriceFor(id, buy)
-            tinsert(rows, { id = id, need = need[id], have = have, buy = buy, cost = cost, low = low, listed = listed, short = short })
+            local row = { id = id, need = need[id], have = have, buy = buy, cost = cost, low = low, listed = listed, short = short }
+            if buy > 0 and cost then
+                local mk, crafts, recipe = MakeCost(id, buy)
+                if mk and mk < cost * 0.95 then
+                    row.make = { cost = mk, crafts = crafts, recipe = recipe, saves = cost - mk }
+                end
+            end
+            tinsert(rows, row)
         end
     end
     return rows
@@ -407,6 +429,24 @@ local function RowEnter(self)
     if not self.itemID then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetHyperlink("item:" .. self.itemID)
+    local mk = self.make
+    if mk then
+        local r = mk.recipe
+        local parts = {}
+        for _, m in ipairs(r.mats) do tinsert(parts, (mk.crafts * m[2]) .. " " .. ItemName(m[1])) end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Cheaper to make yourself", 0.35, 0.85, 0.45)
+        GameTooltip:AddLine(format("%d crafts from %s costs %s, saving %s.", mk.crafts,
+            table.concat(parts, " + "), Money(mk.cost), Money(mk.saves)), 1, 1, 1, true)
+        local rank, maxR = GetSkill(r.prof)
+        if maxR == 0 then
+            GameTooltip:AddLine(format("Needs %s %d. You don't have %s.", r.prof, r.skill, r.prof), 1, 0.4, 0.35, true)
+        elseif rank < r.skill then
+            GameTooltip:AddLine(format("Needs %s %d. You have %d.", r.prof, r.skill, rank), 1, 0.6, 0.2, true)
+        else
+            GameTooltip:AddLine(format("You can make it: %s %d.", r.prof, rank), 0.35, 0.85, 0.45)
+        end
+    end
     GameTooltip:AddLine(" ")
     if AHFrame() then
         GameTooltip:AddLine("Click: search the auction house for it", 0.56, 0.72, 0.88)
@@ -492,7 +532,12 @@ local function ShopList(L, S)
         r.itemID = data.id
         r.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.035 or 0)
         r.icon:SetTexture(ItemIcon(data.id))
-        r.name:SetText(ItemColorName(data.id) .. (info.vendor and (DIM .. "  vendor|r") or ""))
+        local extra = info.vendor and (DIM .. "  vendor|r") or ""
+        if data.make then
+            extra = extra .. GOOD .. (L.compact and "  make it" or ("  make it, saves " .. Money(data.make.saves))) .. "|r"
+        end
+        r.name:SetText(ItemColorName(data.id) .. extra)
+        r.make = data.make
         if done then
             r.buy:SetText(CHECK)
             r.cost:SetText("")
@@ -557,21 +602,41 @@ local function StepList(L, S)
             local frac = Remaining(step, S.skill, S.ranges)
             local shown = frac > 0 and frac or Remaining(step, 0, S.ranges)
             local current = frac > 0 and S.skill >= step.from
-            local crafts, losers = StepCrafts(step)
-            for i, craft in ipairs(crafts) do
+            local done = S.skill >= step.to
+            -- Each entry: title line and the line under it
+            local entries = {}
+            local losers = {}
+            if step.text then
+                entries[1] = { title = step.text }
+            else
+                local crafts
+                crafts, losers = StepCrafts(step)
+                for _, craft in ipairs(crafts) do
+                    local count = ceil(craft[1] * shown)
+                    local e = { title = format("|cffffffff%dx|r  %s", count, craft[2]), sub = MatsText(craft.mats, shown) }
+                    if current then
+                        local total = ceil(craft[1] * Remaining(step, 0, S.ranges))
+                        e.progress = format("%d of %d done", max(0, total - count), total)
+                    end
+                    entries[#entries + 1] = e
+                end
+            end
+            for i, e in ipairs(entries) do
                 local r = Take(L, "step", MakeStep)
-                local first, last = i == 1, i == #crafts
-                local count = ceil(craft[1] * shown)
-                local text = format("|cffffffff%dx|r  %s", count, craft[2])
-                if first and current then text = text .. "     " .. ACCENT .. "you are here|r" end
-                text = text .. "\n" .. MatsText(craft.mats, shown)
+                local first, last = i == 1, i == #entries
+                local text = e.title
+                if first and current then
+                    text = text .. "     " .. ACCENT .. "you are here|r"
+                end
+                if e.progress then text = text .. DIM .. "  ·  " .. e.progress .. "|r" end
+                if e.sub then text = text .. "\n" .. e.sub end
                 if last and frac > 0 and #losers > 0 then
                     text = text .. "\n" .. BLUE .. "Cheapest on your AH. Other option: " .. table.concat(losers, ", ") .. "|r"
                 end
                 if last and frac > 0 and step.note then
                     text = text .. "\n" .. DIM .. step.note .. "|r"
                 end
-                r.range:SetText(first and range or "+")
+                r.range:SetText(first and ((done and (CHECK .. " ") or "") .. range) or "+")
                 r.text:SetWidth(L.width - 104)
                 r.text:SetText(text)
                 local isCurrent = current and first
@@ -591,7 +656,6 @@ local function StepList(L, S)
         end
     end
 end
-
 ---------------------------------------------------------------------------
 -- Working out what to show
 ---------------------------------------------------------------------------
@@ -631,6 +695,10 @@ local ICONS = {
     Tailoring      = "Interface\\Icons\\Trade_Tailoring",
     Enchanting     = "Interface\\Icons\\Trade_Engraving",
     Cooking        = "Interface\\Icons\\INV_Misc_Food_15",
+    ["First Aid"]  = "Interface\\Icons\\Spell_Holy_SealOfSacrifice",
+    Mining         = "Interface\\Icons\\Trade_Mining",
+    Herbalism      = "Interface\\Icons\\Spell_Nature_NatureTouchGrow",
+    Skinning       = "Interface\\Icons\\INV_Misc_Pelt_Wolf_01",
 }
 
 local function RenderMain(S)
@@ -649,8 +717,13 @@ local function RenderMain(S)
     end
 
     -- Cost to finish the selected range
-    frame.costLabel:SetText("TO BUY FOR " .. S.label)
-    frame.cost:SetText(Money(S.total) .. (S.missing and (WARN .. " +?|r") or ""))
+    if S.guide.gathering then
+        frame.costLabel:SetText("GATHERING")
+        frame.cost:SetText(DIM .. "nothing to buy|r")
+    else
+        frame.costLabel:SetText("TO BUY FOR " .. S.label)
+        frame.cost:SetText(Money(S.total) .. (S.missing and (WARN .. " +?|r") or ""))
+    end
     frame.source:SetText(AucReady() and (GOOD .. "Auctioneer prices|r") or "|cffff6659Auctioneer not loaded|r")
 
     -- Sidebar
@@ -671,6 +744,8 @@ local function RenderMain(S)
             chip:SetSelected(sel == nil)
         elseif chip.key == "ah" then
             chip:SetSelected(db.ahPanel)
+        elseif chip.key == "tracker" then
+            chip:SetSelected(db.tracker)
         else
             chip:SetSelected(sel ~= nil and sel[chip.key] == true)
         end
@@ -678,16 +753,22 @@ local function RenderMain(S)
 
     local L = mainList
     BeginList(L)
-    Heading(L, "Shopping list", "What's left of " .. S.label .. " from your skill, minus bags and bank")
-    ShopList(L, S)
-    if #S.rows > 0 then
-        Text(L, DIM .. "Click an item while the auction house is open to search for it. Shift-click to link it. "
-            .. "Cost walks up the cheapest buyouts in your last Auctioneer scan. " .. WARN .. "*|r" .. DIM
-            .. " = not enough listed, the rest is priced at market value.|r", 11, 4, 4)
-    end
+    if S.guide.gathering then
+        Heading(L, "Where to go", DIM .. "Skill ranges and zones|r")
+        StepList(L, S)
+    else
+        Heading(L, "Shopping list", "What's left of " .. S.label .. " from your skill, minus bags and bank")
+        ShopList(L, S)
+        if #S.rows > 0 then
+            Text(L, DIM .. "Click an item while the auction house is open to search for it. Shift-click to link it. "
+                .. "Cost walks up the cheapest buyouts in your last Auctioneer scan. " .. WARN .. "*|r" .. DIM
+                .. " = not enough listed, the rest is priced at market value. " .. GOOD .. "Make it|r" .. DIM
+                .. " = cheaper to craft from its materials (hover for details).|r", 11, 4, 4)
+        end
 
-    Heading(L, "Steps", MATE .. "Blue|r" .. DIM .. " = made earlier in the guide|r", 14)
-    StepList(L, S)
+        Heading(L, "Steps", MATE .. "Blue|r" .. DIM .. " = made earlier in the guide  ·  |r" .. CHECK .. DIM .. " = done|r", 14)
+        StepList(L, S)
+    end
 
     Heading(L, "Trainers and tips", nil, 14)
     for _, tip in ipairs(S.guide.tips) do Text(L, ACCENT .. "-|r  " .. tip, 12, 6, 6) end
@@ -699,7 +780,44 @@ end
 ---------------------------------------------------------------------------
 local AH_W = 340
 
+-- Buy mode: steps through the items still to buy, one search per click.
+local function UpdateStepper()
+    local q, s = ahPanel.queue or {}, ahPanel.stepper
+    if #q == 0 then
+        s.icon:SetTexture(nil)
+        s.label:SetText(GOOD .. "Nothing left to buy|r")
+        s.count:SetText("")
+        s.prev:Disable(); s.next:Disable(); s.search:Disable()
+        return
+    end
+    local row = q[ahPanel.qi]
+    s.icon:SetTexture(ItemIcon(row.id))
+    s.label:SetText(ItemColorName(row.id) .. DIM .. "  buy " .. row.buy .. "|r")
+    s.count:SetText(DIM .. ahPanel.qi .. "/" .. #q .. "|r")
+    s.prev:SetEnabled(#q > 1); s.next:SetEnabled(#q > 1); s.search:Enable()
+end
+
+-- delta 0 searches the current item, 1 / -1 moves first. Runs from a click.
+local function SearchQueue(delta)
+    local q = ahPanel.queue
+    if not q or #q == 0 then return end
+    ahPanel.qi = (ahPanel.qi - 1 + delta) % #q + 1
+    ahPanel.qid = q[ahPanel.qi].id
+    UpdateStepper()
+    SearchAH(ItemName(ahPanel.qid))
+end
+
 local function RenderAH(S)
+    -- Keep pointing at the same item; once it's bought, the next one moves up into its place.
+    local q = {}
+    for _, r in ipairs(S.rows) do if r.buy > 0 then q[#q + 1] = r end end
+    ahPanel.queue = q
+    local qi = min(max(ahPanel.qi or 1, 1), max(#q, 1))
+    for i, r in ipairs(q) do if r.id == ahPanel.qid then qi = i break end end
+    ahPanel.qi = qi
+    ahPanel.qid = q[qi] and q[qi].id
+    UpdateStepper()
+
     ahPanel.icon:SetTexture(ICONS[S.prof])
     ahPanel.sub:SetText(S.prof .. DIM .. "  ·  " .. S.label .. "|r")
     ahPanel.cost:SetText(Money(S.total) .. (S.missing and (WARN .. " +?|r") or ""))
@@ -756,9 +874,57 @@ local function CreateAHPanel()
     hint:SetPoint("TOPLEFT", 14, -82)
     hint:SetText("Click an item to search for it  ·  Shift-click to link")
 
+    -- Buy mode stepper: < [icon  Item  buy 20      2/6] >
+    local s = CreateFrame("Frame", nil, ahPanel)
+    ahPanel.stepper = s
+    s:SetPoint("TOPLEFT", 10, -100)
+    s:SetPoint("TOPRIGHT", -10, -100)
+    s:SetHeight(30)
+    s.prev = TextButton(s, "<", 14)
+    s.prev:SetSize(28, 30)
+    s.prev:SetPoint("LEFT")
+    s.prev:SetScript("OnClick", function() SearchQueue(-1) end)
+    s.next = TextButton(s, ">", 14)
+    s.next:SetSize(28, 30)
+    s.next:SetPoint("RIGHT")
+    s.next:SetScript("OnClick", function() SearchQueue(1) end)
+    s.search = CreateFrame("Button", nil, s, "BackdropTemplate")
+    Flat(s.search, { C.accent[1], C.accent[2], C.accent[3], 0.10 }, { C.accent[1], C.accent[2], C.accent[3], 0.7 })
+    s.search:SetPoint("LEFT", s.prev, "RIGHT", 4, 0)
+    s.search:SetPoint("RIGHT", s.next, "LEFT", -4, 0)
+    s.search:SetHeight(30)
+    local shl = Fill(s.search, "HIGHLIGHT", { 1, 1, 1, 0.08 })
+    shl:SetAllPoints()
+    s.icon = s.search:CreateTexture(nil, "ARTWORK")
+    s.icon:SetSize(20, 20)
+    s.icon:SetPoint("LEFT", 6, 0)
+    s.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    s.count = FS(s.search, 11)
+    s.count:SetPoint("RIGHT", -8, 0)
+    s.label = FS(s.search, 12)
+    s.label:SetPoint("LEFT", s.icon, "RIGHT", 8, 0)
+    s.label:SetPoint("RIGHT", s.count, "LEFT", -6, 0)
+    s.label:SetJustifyH("LEFT")
+    s.label:SetWordWrap(false)
+    s.search:SetScript("OnClick", function()
+        if (IsShiftKeyDown() or IsControlKeyDown()) and ahPanel.qid then
+            local link = ItemLink(ahPanel.qid)
+            if link and HandleModifiedItemClick then HandleModifiedItemClick(link) end
+            return
+        end
+        SearchQueue(0)
+    end)
+    s.search:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Buy mode")
+        GameTooltip:AddLine("Click to search for this item. The arrows step through everything you still need, searching as they go. Once you've bought enough, the next item moves up.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    s.search:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
     ahScroll, ahList = nil, nil
     local sf, content = MakeScroll(ahPanel, AH_W - 34)
-    sf:SetPoint("TOPLEFT", 10, -102)
+    sf:SetPoint("TOPLEFT", 10, -138)
     sf:SetPoint("BOTTOMRIGHT", -24, 44)
     ahScroll = sf
     ahList = NewList(content, AH_W - 34, true)
@@ -786,13 +952,177 @@ local function ShowAHPanel()
 end
 
 ---------------------------------------------------------------------------
--- Drawing both windows
+-- Crafting tracker: a small panel next to the profession window that follows
+-- your skill while you craft
+---------------------------------------------------------------------------
+local tracker, trackerProf
+local TRACK_W = 270
+local ALL = { { 0, 300 } }
+
+local function TradeWindow()
+    if ProfessionsFrame and ProfessionsFrame:IsShown() then return ProfessionsFrame end
+    if TradeSkillFrame and TradeSkillFrame:IsShown() then return TradeSkillFrame end
+    if CraftFrame and CraftFrame:IsShown() then return CraftFrame end
+end
+
+-- Name of the open profession window's profession
+local function OpenTradeSkill()
+    if C_TradeSkillUI and C_TradeSkillUI.GetBaseProfessionInfo then
+        local ok, info = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
+        if ok and type(info) == "table" and GUIDES[info.professionName or ""] then return info.professionName end
+    end
+    if GetTradeSkillLine then
+        local ok, name = pcall(GetTradeSkillLine)
+        if ok and GUIDES[name or ""] then return name end
+    end
+    if CraftFrame and CraftFrame:IsShown() and GetCraftDisplaySkillLine then
+        local ok, name = pcall(GetCraftDisplaySkillLine)
+        if ok and GUIDES[name or ""] then return name end
+    end
+end
+
+local function CreateTracker()
+    tracker = CreateFrame("Frame", "ForeverProfGuideTracker", UIParent, "BackdropTemplate")
+    Flat(tracker, C.bg)
+    tracker:SetWidth(TRACK_W)
+    tracker:SetFrameStrata("HIGH")
+    tracker:EnableMouse(true)
+    tracker:Hide()
+
+    tracker.icon = tracker:CreateTexture(nil, "ARTWORK")
+    tracker.icon:SetSize(26, 26)
+    tracker.icon:SetPoint("TOPLEFT", 10, -10)
+    tracker.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    tracker.title = FS(tracker, 13, C.accent)
+    tracker.title:SetPoint("TOPLEFT", tracker.icon, "TOPRIGHT", 8, -1)
+    tracker.step = FS(tracker, 11, C.dim)
+    tracker.step:SetPoint("TOPLEFT", tracker.title, "BOTTOMLEFT", 0, -2)
+
+    local close = TextButton(tracker, "x", 12)
+    close:SetSize(20, 20)
+    close:SetPoint("TOPRIGHT", -8, -8)
+    close:SetScript("OnClick", function() tracker:Hide() end)
+    T.Tip(close, "Hide until you next open a profession", "/fpg tracker turns the tracker off for good.")
+
+    tracker.skill = FS(tracker, 13)
+    tracker.skill:SetPoint("RIGHT", close, "LEFT", -8, 0)
+    tracker.flash = FS(tracker, 16, C.good)
+    tracker.flash:SetPoint("RIGHT", tracker.skill, "LEFT", -6, 0)
+    tracker.flash:SetAlpha(0)
+    local anim = tracker.flash:CreateAnimationGroup()
+    local a1 = anim:CreateAnimation("Alpha")
+    a1:SetFromAlpha(1); a1:SetToAlpha(0); a1:SetDuration(1.6); a1:SetStartDelay(0.6)
+    local a2 = anim:CreateAnimation("Translation")
+    a2:SetOffset(0, 10); a2:SetDuration(2.2)
+    anim:SetScript("OnPlay", function() tracker.flash:SetAlpha(1) end)
+    anim:SetScript("OnFinished", function() tracker.flash:SetAlpha(0) end)
+    tracker.flashAnim = anim
+
+    tracker.barBg = Fill(tracker, "ARTWORK", { 1, 1, 1, 0.08 })
+    tracker.barBg:SetHeight(4)
+    tracker.barBg:SetPoint("TOPLEFT", 10, -44)
+    tracker.barBg:SetPoint("TOPRIGHT", -10, -44)
+    tracker.barFill = Fill(tracker, "OVERLAY", C.accent)
+    tracker.barFill:SetHeight(4)
+    tracker.barFill:SetPoint("LEFT", tracker.barBg, "LEFT")
+
+    tracker.body = FS(tracker, 12)
+    tracker.body:SetPoint("TOPLEFT", 12, -58)
+    tracker.body:SetWidth(TRACK_W - 24)
+    tracker.body:SetJustifyH("LEFT")
+    tracker.body:SetWordWrap(true)
+    tracker.body:SetSpacing(3)
+
+    local open = TextButton(tracker, "Open full guide")
+    open:SetPoint("BOTTOMLEFT", 10, 10)
+    open:SetScript("OnClick", function()
+        if not (frame and frame:IsShown()) then SlashCmdList.FOREVERPROFGUIDE(trackerProf:lower()) end
+    end)
+
+    -- Hide along with the profession window
+    tracker:SetScript("OnUpdate", function(self, elapsed)
+        self.check = (self.check or 0) + elapsed
+        if self.check < 0.5 then return end
+        self.check = 0
+        if not TradeWindow() then self:Hide() end
+    end)
+end
+
+local function RenderTracker()
+    local guide = GUIDES[trackerProf or ""]
+    if not guide then tracker:Hide() return end
+    local skill, maxRank = GetSkill(trackerProf)
+    if tracker.lastProf == trackerProf and tracker.lastSkill and skill > tracker.lastSkill then
+        tracker.flash:SetText("+" .. (skill - tracker.lastSkill))
+        tracker.flashAnim:Stop()
+        tracker.flashAnim:Play()
+    end
+    tracker.lastProf, tracker.lastSkill = trackerProf, skill
+
+    tracker.icon:SetTexture(ICONS[trackerProf])
+    tracker.title:SetText(trackerProf)
+    tracker.skill:SetText(format("|cffffffff%d|r" .. DIM .. " / %d|r", skill, maxRank))
+
+    local step, nextStep
+    for i, st in ipairs(guide.steps) do
+        if skill < st.to then step, nextStep = st, guide.steps[i + 1] break end
+    end
+    local lines = {}
+    if not step then
+        tracker.step:SetText("")
+        tracker.barFill:SetWidth(max(1, tracker.barBg:GetWidth()))
+        lines[1] = GOOD .. "You've finished the guide.|r"
+    else
+        tracker.step:SetText(format("Step %d-%d", step.from, step.to))
+        local into = min(1, max(0, (skill - step.from) / (step.to - step.from)))
+        tracker.barFill:SetWidth(max(1, tracker.barBg:GetWidth() * into))
+        local frac = Remaining(step, skill, ALL)
+        for _, craft in ipairs((StepCrafts(step))) do
+            local left = ceil(craft[1] * frac)
+            lines[#lines + 1] = format("Make |cffffffff%d|r  %s", left, craft[2])
+            for _, m in ipairs(craft.mats) do
+                local needQ = ceil(m[2] * frac)
+                local have = GetItemCount and GetItemCount(m[1]) or 0
+                local color = have >= needQ and GOOD or (m[3] and MATE or WARN)
+                lines[#lines + 1] = format("     %s%d / %d|r  %s", color, have, needQ, ItemName(m[1]))
+            end
+        end
+        if step.note then lines[#lines + 1] = DIM .. step.note .. "|r" end
+        if nextStep then
+            local what = nextStep.crafts and nextStep.crafts[1] and nextStep.crafts[1][2]
+                or (nextStep.choices and nextStep.choices[1][1][2]) or "see the guide"
+            lines[#lines + 1] = DIM .. "Next at " .. nextStep.from .. ": " .. what .. "|r"
+        end
+    end
+    tracker.body:SetText(table.concat(lines, "\n"))
+    tracker:SetHeight(58 + tracker.body:GetStringHeight() + 44)
+end
+
+local function ShowTracker()
+    if not db.tracker then return end
+    local win = TradeWindow()
+    local prof = win and OpenTradeSkill()
+    if not prof or GUIDES[prof].gathering then
+        if tracker then tracker:Hide() end
+        return
+    end
+    if not tracker then CreateTracker() end
+    trackerProf = prof
+    tracker:ClearAllPoints()
+    tracker:SetPoint("TOPLEFT", win, "TOPRIGHT", 4, 0)
+    tracker:Show()
+    RenderTracker()
+end
+
+---------------------------------------------------------------------------
+-- Drawing all the windows
 ---------------------------------------------------------------------------
 Render = function()
+    wipe(stepCache)
+    if tracker and tracker:IsShown() then RenderTracker() end
     local mainShown = frame and frame:IsShown()
     local ahShown = ahPanel and ahPanel:IsShown()
     if not (mainShown or ahShown) or not GUIDES[currentProf or ""] then return end
-    wipe(stepCache)
     local S = Compute(currentProf)
     if mainShown then RenderMain(S) end
     if ahShown then RenderAH(S) end
@@ -946,7 +1276,7 @@ local function CreateUI()
 
     local ahChip = MakeChip(frame)
     ahChip.key = "ah"
-    ahChip:SetLabel("List at auction house")
+    ahChip:SetLabel("At auction house")
     ahChip:SetPoint("TOPRIGHT", -26, -HEADER - 13)
     ahChip:SetScript("OnClick", function()
         db.ahPanel = not db.ahPanel
@@ -961,6 +1291,18 @@ local function CreateUI()
     end)
     ahChip:SetScript("OnLeave", function() GameTooltip:Hide() end)
     chips[#chips + 1] = ahChip
+
+    local trackChip = MakeChip(frame)
+    trackChip.key = "tracker"
+    trackChip:SetLabel("Tracker")
+    trackChip:SetPoint("RIGHT", ahChip, "LEFT", -6, 0)
+    trackChip:SetScript("OnClick", function()
+        db.tracker = not db.tracker
+        if db.tracker then ShowTracker() elseif tracker then tracker:Hide() end
+        Render()
+    end)
+    T.Tip(trackChip, "Crafting tracker", "Shows a small panel next to your profession window with what to make now, your materials, and each skill-up as it happens.")
+    chips[#chips + 1] = trackChip
 
     -- Content
     local sf, content = MakeScroll(frame, MAIN_W)
@@ -993,7 +1335,7 @@ end
 local pending = false
 local function QueueRender()
     if pending then return end
-    if not ((frame and frame:IsShown()) or (ahPanel and ahPanel:IsShown())) then return end
+    if not ((frame and frame:IsShown()) or (ahPanel and ahPanel:IsShown()) or (tracker and tracker:IsShown())) then return end
     pending = true
     C_Timer.After(0.5, function() pending = false; Render() end)
 end
@@ -1006,6 +1348,7 @@ ev:SetScript("OnEvent", function(self, event)
         db = ForeverProfGuideDB
         db.bracket = db.bracket or {}
         if db.ahPanel == nil then db.ahPanel = true end
+        if db.tracker == nil then db.tracker = true end
         currentProf = db.prof
         if not GUIDES[currentProf or ""] then
             currentProf = ORDER[1]
@@ -1019,6 +1362,10 @@ ev:SetScript("OnEvent", function(self, event)
         self:RegisterEvent("AUCTION_HOUSE_SHOW")
         self:RegisterEvent("AUCTION_HOUSE_CLOSED")
         self:RegisterEvent("TRADE_SKILL_SHOW")
+        -- Events that only some clients have: skip any this one doesn't know
+        for _, e in ipairs({ "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_UPDATE", "CRAFT_SHOW" }) do
+            pcall(self.RegisterEvent, self, e)
+        end
         self:RegisterEvent("GET_ITEM_INFO_RECEIVED")
     elseif event == "AUCTION_HOUSE_SHOW" then
         -- The auction house window finishes opening after this event
@@ -1026,11 +1373,19 @@ ev:SetScript("OnEvent", function(self, event)
     elseif event == "AUCTION_HOUSE_CLOSED" then
         if ahPanel then ahPanel:Hide() end
         QueueRender()
-    elseif event == "TRADE_SKILL_SHOW" then
-        if frame and frame:IsShown() and GetTradeSkillLine then
-            local name = GetTradeSkillLine()
-            if GUIDES[name] and name ~= currentProf then SelectProf(name) return end
+    elseif event == "TRADE_SKILL_SHOW" or event == "CRAFT_SHOW" then
+        -- The profession window finishes opening after this event
+        C_Timer.After(0, ShowTracker)
+        if frame and frame:IsShown() then
+            local name = OpenTradeSkill()
+            if name and name ~= currentProf then SelectProf(name) return end
         end
+        QueueRender()
+    elseif event == "TRADE_SKILL_CLOSE" then
+        if tracker then tracker:Hide() end
+    elseif event == "TRADE_SKILL_LIST_UPDATE" then
+        -- Switching professions with the window open
+        if tracker and tracker:IsShown() and OpenTradeSkill() ~= trackerProf then ShowTracker() end
         QueueRender()
     else
         QueueRender()
@@ -1045,6 +1400,12 @@ SlashCmdList.FOREVERPROFGUIDE = function(msg)
         db.ahPanel = not db.ahPanel
         print("|cffffc740Forever Prof Guide:|r shopping list at the auction house " .. (db.ahPanel and "on" or "off") .. ".")
         if db.ahPanel then ShowAHPanel() elseif ahPanel then ahPanel:Hide() end
+        Render()
+        return
+    elseif msg == "tracker" then
+        db.tracker = not db.tracker
+        print("|cffffc740Forever Prof Guide:|r crafting tracker " .. (db.tracker and "on" or "off") .. ".")
+        if db.tracker then ShowTracker() elseif tracker then tracker:Hide() end
         Render()
         return
     end
