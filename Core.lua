@@ -44,7 +44,7 @@ local function GetSkill(prof)
 end
 
 ---------------------------------------------------------------------------
--- Auctioneer pricing
+-- Pricing: Auctioneer, Auctionator or TradeSkillMaster, whichever is loaded
 ---------------------------------------------------------------------------
 local function AucReady()
     return AucAdvanced and AucAdvanced.API and AucAdvanced.API.QueryImage and AucAdvanced.Const
@@ -73,30 +73,93 @@ local function MarketValue(id)
     if ok and type(v) == "number" and v > 0 then return v end
 end
 
--- Cost to buy qty from the cheapest listings. Returns total, unitLow, listedCount, short.
--- short = how many had to be priced at market value because the AH ran out.
+-- Each source returns total, unitLow, listedCount, short for qty of an item,
+-- or nil if it has no price. short = how many had to be priced at market value.
+local SOURCES = {
+    {
+        key = "auctioneer", name = "Auctioneer",
+        ready = function() return AucReady() ~= nil end,
+        -- Walks up the cheapest buyouts from the last scan
+        price = function(id, qty)
+            local list = GetListings(id)
+            if list and #list > 0 then
+                local total, left, listed = 0, qty, 0
+                for _, l in ipairs(list) do listed = listed + l[2] end
+                for _, l in ipairs(list) do
+                    local take = min(l[2], left)
+                    total = total + take * l[1]
+                    left = left - take
+                    if left == 0 then break end
+                end
+                if left > 0 then
+                    total = total + left * (MarketValue(id) or list[#list][1])
+                end
+                return total, list[1][1], listed, left
+            end
+            local mv = MarketValue(id)
+            if mv then return mv * qty, mv, 0, qty end
+        end,
+    },
+    {
+        key = "auctionator", name = "Auctionator",
+        ready = function()
+            return Auctionator and Auctionator.API and Auctionator.API.v1
+                and Auctionator.API.v1.GetAuctionPriceByItemID ~= nil
+        end,
+        -- Lowest buyout from the last scan
+        price = function(id, qty)
+            local ok, v = pcall(Auctionator.API.v1.GetAuctionPriceByItemID, ADDON, id)
+            if ok and type(v) == "number" and v > 0 then return v * qty, v, 0, 0 end
+        end,
+    },
+    {
+        key = "tsm", name = "TradeSkillMaster",
+        ready = function() return TSM_API and TSM_API.GetCustomPriceValue ~= nil end,
+        -- Lowest buyout, then recent and market value
+        price = function(id, qty)
+            for _, source in ipairs({ "DBMinBuyout", "DBRecent", "DBMarket" }) do
+                local ok, v = pcall(TSM_API.GetCustomPriceValue, source, "i:" .. id)
+                if ok and type(v) == "number" and v > 0 then return v * qty, v, 0, 0 end
+            end
+        end,
+    },
+}
+local SOURCE_BY_KEY = {}
+for _, s in ipairs(SOURCES) do SOURCE_BY_KEY[s.key] = s end
+
+local usedSources = {} -- names of the sources that priced something in this render
+
+-- The sources to try, in order: the one picked with /fpg prices, or all loaded ones.
+local function ActiveSources()
+    local pick = db and SOURCE_BY_KEY[db.priceSource or ""]
+    if pick then return pick.ready() and { pick } or {} end
+    local list = {}
+    for _, s in ipairs(SOURCES) do if s.ready() then list[#list + 1] = s end end
+    return list
+end
+
 local function PriceFor(id, qty)
     if qty <= 0 then return 0, nil, 0, 0 end
-    local list = GetListings(id)
-    if list and #list > 0 then
-        local total, left, listed = 0, qty, 0
-        for _, l in ipairs(list) do listed = listed + l[2] end
-        for _, l in ipairs(list) do
-            local take = min(l[2], left)
-            total = total + take * l[1]
-            left = left - take
-            if left == 0 then break end
+    for _, s in ipairs(ActiveSources()) do
+        local total, low, listed, short = s.price(id, qty)
+        if total then
+            usedSources[s.name] = true
+            return total, low, listed, short
         end
-        if left > 0 then
-            total = total + left * (MarketValue(id) or list[#list][1])
-        end
-        return total, list[1][1], listed, left
     end
-    local mv = MarketValue(id)
-    if mv then return mv * qty, mv, 0, qty end
     return nil, nil, 0, qty
 end
 
+-- "Auctioneer + TradeSkillMaster" for the prices shown, or why there are none.
+local function PriceSourceText()
+    local names = {}
+    for _, s in ipairs(SOURCES) do if usedSources[s.name] then names[#names + 1] = s.name end end
+    if #names > 0 then return "Prices: " .. table.concat(names, " + ") end
+    local pick = db and SOURCE_BY_KEY[db.priceSource or ""]
+    if pick then return pick.ready() and ("Prices: " .. pick.name .. " (no data yet)") or (pick.name .. " isn't loaded") end
+    if #ActiveSources() > 0 then return "No prices yet - scan the auction house" end
+    return "No auction addon loaded"
+end
 ---------------------------------------------------------------------------
 -- Guide maths
 ---------------------------------------------------------------------------
@@ -724,7 +787,8 @@ local function RenderMain(S)
         frame.costLabel:SetText("TO BUY FOR " .. S.label)
         frame.cost:SetText(Money(S.total) .. (S.missing and (WARN .. " +?|r") or ""))
     end
-    frame.source:SetText(AucReady() and (GOOD .. "Auctioneer prices|r") or "|cffff6659Auctioneer not loaded|r")
+    local srcText = PriceSourceText()
+    frame.source:SetText((srcText:find("^Prices") and GOOD or WARN) .. srcText .. "|r")
 
     -- Sidebar
     for _, b in ipairs(profButtons) do
@@ -761,7 +825,7 @@ local function RenderMain(S)
         ShopList(L, S)
         if #S.rows > 0 then
             Text(L, DIM .. "Click an item while the auction house is open to search for it. Shift-click to link it. "
-                .. "Cost walks up the cheapest buyouts in your last Auctioneer scan. " .. WARN .. "*|r" .. DIM
+                .. "With Auctioneer, cost walks up the cheapest buyouts in your last scan. Auctionator and TSM give one price per item. " .. WARN .. "*|r" .. DIM
                 .. " = not enough listed, the rest is priced at market value. " .. GOOD .. "Make it|r" .. DIM
                 .. " = cheaper to craft from its materials (hover for details).|r", 11, 4, 4)
         end
@@ -1119,6 +1183,7 @@ end
 ---------------------------------------------------------------------------
 Render = function()
     wipe(stepCache)
+    wipe(usedSources)
     if tracker and tracker:IsShown() then RenderTracker() end
     local mainShown = frame and frame:IsShown()
     local ahShown = ahPanel and ahPanel:IsShown()
@@ -1186,6 +1251,36 @@ local function CreateUI()
     frame.costLabel:SetPoint("BOTTOMRIGHT", frame.cost, "TOPRIGHT", 0, 3)
     frame.source = FS(frame, 10, C.dim)
     frame.source:SetPoint("TOPRIGHT", frame.cost, "BOTTOMRIGHT", 0, -4)
+    -- Click the price source to switch: Auto, then each loaded auction addon
+    local srcBtn = CreateFrame("Button", nil, frame)
+    srcBtn:SetPoint("TOPLEFT", frame.source, "TOPLEFT", -4, 3)
+    srcBtn:SetPoint("BOTTOMRIGHT", frame.source, "BOTTOMRIGHT", 4, -3)
+    local srcHl = Fill(srcBtn, "HIGHLIGHT", { 1, 1, 1, 0.08 })
+    srcHl:SetAllPoints()
+    srcBtn:SetScript("OnClick", function(self)
+        local keys = { "auto" }
+        for _, s in ipairs(SOURCES) do if s.ready() then keys[#keys + 1] = s.key end end
+        local cur = db.priceSource or "auto"
+        local nextKey = keys[1]
+        for i, k in ipairs(keys) do if k == cur then nextKey = keys[i % #keys + 1] break end end
+        db.priceSource = nextKey ~= "auto" and nextKey or nil
+        Render()
+        self:GetScript("OnEnter")(self)
+    end)
+    srcBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine("Price source")
+        local pick = SOURCE_BY_KEY[db.priceSource or ""]
+        GameTooltip:AddLine(pick and ("Using " .. pick.name .. " only.")
+            or "Auto: Auctioneer first, then Auctionator, then TradeSkillMaster, for each item.", 1, 1, 1, true)
+        for _, s in ipairs(SOURCES) do
+            GameTooltip:AddDoubleLine(s.name, s.ready() and "loaded" or "not loaded",
+                0.8, 0.8, 0.8, s.ready() and 0.35 or 0.6, s.ready() and 0.85 or 0.6, s.ready() and 0.45 or 0.6)
+        end
+        GameTooltip:AddLine("Click to switch.", 0.56, 0.72, 0.88)
+        GameTooltip:Show()
+    end)
+    srcBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     local headLine = Fill(frame, "ARTWORK", C.border)
     headLine:SetHeight(1)
@@ -1400,6 +1495,25 @@ SlashCmdList.FOREVERPROFGUIDE = function(msg)
         db.ahPanel = not db.ahPanel
         print("|cffffc740Forever Prof Guide:|r shopping list at the auction house " .. (db.ahPanel and "on" or "off") .. ".")
         if db.ahPanel then ShowAHPanel() elseif ahPanel then ahPanel:Hide() end
+        Render()
+        return
+    elseif msg:match("^prices") then
+        local arg = msg:match("^prices%s+(%S+)")
+        if arg == "auto" then
+            db.priceSource = nil
+        elseif arg then
+            local found
+            for _, s in ipairs(SOURCES) do
+                if s.key:sub(1, #arg) == arg or s.name:lower():sub(1, #arg) == arg then found = s break end
+            end
+            if not found then print("|cffffc740Forever Prof Guide:|r use /fpg prices auto | auctioneer | auctionator | tsm") return end
+            db.priceSource = found.key
+        end
+        local pick = SOURCE_BY_KEY[db.priceSource or ""]
+        print("|cffffc740Forever Prof Guide:|r prices from " .. (pick and pick.name or "Auto (Auctioneer, Auctionator, TSM)") .. ".")
+        for _, s in ipairs(SOURCES) do
+            print("   " .. s.name .. ": " .. (s.ready() and "|cff59d973loaded|r" or "|cff8f8f99not loaded|r"))
+        end
         Render()
         return
     elseif msg == "tracker" then

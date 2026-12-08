@@ -2,9 +2,9 @@
 
 **Step-by-step 1–300 leveling guides for your professions, with a shopping list priced from your auction house.**
 
-Pick a profession and the guide shows what to craft at each skill level and how many. It builds a shopping list of the materials you still need. If you have Auctioneer installed, it prices that list from your server's auction house, and where a step has more than one option, it picks whichever is cheapest right now.
+Pick a profession and the guide shows what to craft at each skill level and how many. It builds a shopping list of the materials you still need. If you have **Auctioneer**, **Auctionator** or **TradeSkillMaster** installed, it prices that list from your server's auction house, and where a step has more than one option, it picks whichever is cheapest right now.
 
-Version 1.5.0 · Made for WoW Forever (interface 16001)
+Version 1.6.0 · Made for WoW Forever (interface 16001)
 
 **Crafting guides:** Leatherworking · Blacksmithing · Engineering · Alchemy · Tailoring · Enchanting · Cooking · First Aid
 
@@ -21,7 +21,7 @@ Version 1.5.0 · Made for WoW Forever (interface 16001)
    ```
    It should end up as `...\Interface\AddOns\ForeverProfGuide\ForeverProfGuide.toc`.
 3. Start the game (or type `/reload`), and check that **Forever Prof Guide** is ticked in the AddOns list.
-4. Optional: install **Auctioneer** and do a scan at the auction house to get live prices.
+4. Optional: install **Auctioneer**, **Auctionator** or **TradeSkillMaster** and do a scan at the auction house to get live prices.
 
 ---
 
@@ -46,6 +46,7 @@ Version 1.5.0 · Made for WoW Forever (interface 16001)
 |---|---|
 | `/fpg` | Open or close the guide |
 | `/fpg tailoring` | Open the guide for a profession. The start of the name is enough, e.g. `/fpg tail` or `/fpg en` |
+| `/fpg prices` | Show which auction addons are loaded. `/fpg prices auctionator` (or `auctioneer`, `tsm`) uses only that one; `/fpg prices auto` goes back to using all of them. |
 | `/fpg tracker` | Turn the crafting tracker next to the profession window on or off. The **Tracker** button in the guide does the same. |
 | `/fpg ah` | Turn the shopping list panel at the auction house on or off. The **At auction house** button in the guide does the same. |
 
@@ -57,5 +58,9 @@ If the guide is open when you open a profession window, it switches to that prof
 
 ## Good to know
 
-- Without Auctioneer the guide still works, but prices show as *no data*.
+- **Prices** come from whichever auction addon you have:
+  - **Auctioneer** gives the most accurate totals: it adds up the cheapest actual listings, so buying 40 of something counts the pricier ones too.
+  - **Auctionator** and **TradeSkillMaster** give one price per item (the lowest buyout from your last scan), times how many you need.
+  - With more than one installed, each item uses Auctioneer first, then Auctionator, then TSM. The line under the cost in the guide's header says which were used. Click it to pick just one, or use `/fpg prices`.
+- Without any auction addon the guide still works, but prices show as *no data*.
 - Leveling routes are based on the wow-professions.com WoW Forever guides.

@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: Forever Prof Guide
-## Notes: 1-300 leveling steps and shopping lists for Leatherworking, Blacksmithing, Engineering, Alchemy, Tailoring, Enchanting, Cooking and First Aid, priced live from Auctioneer. Gathering tips for Mining, Herbalism and Skinning.
-## Version: 1.5.0
-## OptionalDeps: Auc-Advanced
+## Notes: 1-300 leveling steps and shopping lists for Leatherworking, Blacksmithing, Engineering, Alchemy, Tailoring, Enchanting, Cooking and First Aid, priced live from Auctioneer, Auctionator or TSM. Gathering tips for Mining, Herbalism and Skinning.
+## Version: 1.6.0
+## OptionalDeps: Auc-Advanced, Auctionator, TradeSkillMaster
 ## SavedVariables: ForeverProfGuideDB
 
 Data.lua
