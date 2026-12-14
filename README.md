@@ -4,7 +4,7 @@
 
 Pick a profession and the guide shows what to craft at each skill level and how many. It builds a shopping list of the materials you still need. If you have **Auctioneer**, **Auctionator** or **TradeSkillMaster** installed, it prices that list from your server's auction house, and where a step has more than one option, it picks whichever is cheapest right now.
 
-Version 1.6.0 · Made for WoW Forever (interface 16001)
+Version 1.7.0 · Made for WoW Forever (interface 16001)
 
 **Crafting guides:** Leatherworking · Blacksmithing · Engineering · Alchemy · Tailoring · Enchanting · Cooking · First Aid
 
@@ -36,6 +36,7 @@ Version 1.6.0 · Made for WoW Forever (interface 16001)
   - **Click an item** to search the auction house for it.
   - **Shift-click an item** to link it in chat, or into the auction house search box.
   - Hover an item to see its tooltip.
+- **Training and recipes** lists the profession ranks (Journeyman, Expert, Artisan) and every recipe you still need for the skill range, with where to get each one and what it costs. The header total includes them. Rank prices start at the standard trainer prices. Recipe prices are filled in the first time you open the trainer or vendor that sells them, and are remembered for all your characters. Recipes you already know are left out once you've opened your profession window.
 - **Steps** shows what to craft at each skill level. The step you're on is highlighted with how many crafts you've done, and steps you've finished are ticked and faded.
 - **Crafting tracker:** when you open your profession window, a small panel next to it shows what to make right now, how many are left, your materials (in your bags), and a **+1** each time you skill up. The **Tracker** button in the guide turns it on or off.
 - **Gathering professions** show which zones to go to for each skill range, plus trainer tips.

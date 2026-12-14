@@ -312,6 +312,166 @@ local function BuildShopping(prof, skill, ranges)
 end
 
 ---------------------------------------------------------------------------
+-- Training and recipe costs. Prices come from trainers and vendors you
+-- open (saved for every character); rank prices start at the standard ones.
+---------------------------------------------------------------------------
+local RANKS, RANK_SPECIAL, RECIPE_SOURCE = ns.RANKS, ns.RANK_SPECIAL, ns.RECIPE_SOURCE
+
+local function CharKey()
+    return (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
+end
+
+-- Recipes this character knows, by name
+local function KnownSet()
+    local k = CharKey()
+    db.known[k] = db.known[k] or {}
+    return db.known[k]
+end
+
+local function ScannedProf(prof)
+    local s = db.scanned[CharKey()]
+    return s and s[prof]
+end
+
+local function RecipeName(name)
+    return (name:gsub(" %(extra%)$", ""))
+end
+
+-- Rows for the ranks and recipes still needed in the selected ranges.
+-- Returns { rows, total, missing, learned }
+local function BuildTraining(prof, skill, maxRank, ranges)
+    local out = { rows = {}, total = 0, missing = false, learned = 0 }
+    local costs = db.costs
+    local top = 0
+    for _, r in ipairs(ranges) do top = max(top, r[2]) end
+
+    for i, rk in ipairs(RANKS) do
+        local prevCap = i > 1 and RANKS[i - 1].cap or 0
+        if maxRank < rk.cap and top > max(prevCap, skill) then
+            local row = { kind = "rank", name = rk.name .. " " .. prof, at = max(1, prevCap), level = rk.level }
+            local special = RANK_SPECIAL[prof] and RANK_SPECIAL[prof][rk.name]
+            if special and special.kind == "quest" then
+                row.cost, row.quest, row.where = 0, true, special.where
+            elseif special then
+                row.cost, row.where, row.seenAt = costs.vendor[special.item], special.where, costs.where[special.item]
+            else
+                row.cost = costs.train["#" .. prof .. ":" .. rk.name]
+                row.seenAt = costs.where["#" .. prof .. ":" .. rk.name]
+                if not row.cost then row.cost, row.standard = rk.cost, true end
+                row.where = "Any " .. prof .. " trainer"
+            end
+            tinsert(out.rows, row)
+        end
+    end
+
+    local known, seen = KnownSet(), {}
+    for _, step in ipairs(GUIDES[prof].steps) do
+        if Remaining(step, skill, ranges) > 0 then
+            for _, craft in ipairs((StepCrafts(step))) do
+                local name = RecipeName(craft[2])
+                if not seen[name] and not name:find("^Quest:") then
+                    seen[name] = true
+                    if known[name] then
+                        out.learned = out.learned + 1
+                    else
+                        local src = RECIPE_SOURCE[name] or { kind = "trainer" }
+                        local row = { kind = "recipe", name = name, at = step.from, src = src, where = src.where }
+                        if src.kind == "quest" then
+                            row.cost, row.quest = 0, true
+                        else
+                            row.cost = costs.train[name] or costs.vendor[name]
+                            row.seenAt = costs.where[name]
+                        end
+                        tinsert(out.rows, row)
+                    end
+                end
+            end
+        end
+    end
+
+    for _, row in ipairs(out.rows) do
+        if row.cost then out.total = out.total + row.cost else out.missing = true end
+    end
+    tsort(out.rows, function(a, b)
+        if a.at ~= b.at then return a.at < b.at end
+        return a.kind == "rank" and b.kind ~= "rank"
+    end)
+    return out
+end
+
+local function RankOf(name, sub)
+    for _, rk in ipairs(RANKS) do
+        if sub == rk.name or name == rk.name or name:find("^" .. rk.name .. " ") then return rk.name end
+    end
+end
+
+-- Trainer window: remember prices, and which recipes you already know.
+local function ScanTrainer()
+    if not (GetNumTrainerServices and GetTrainerServiceInfo) then return end
+    local ok, n = pcall(GetNumTrainerServices)
+    if not ok or not n then return end
+    local npc = UnitName("npc")
+    local known = KnownSet()
+    for i = 1, n do
+        local name, sub, kind = GetTrainerServiceInfo(i)
+        if name and kind ~= "header" then
+            local cost
+            if GetTrainerServiceCost then
+                local okc, c = pcall(GetTrainerServiceCost, i)
+                if okc and type(c) == "number" then cost = c end
+            end
+            local line
+            if GetTrainerServiceSkillLine then
+                local okl, l = pcall(GetTrainerServiceSkillLine, i)
+                if okl then line = l end
+            end
+            local rank = RankOf(name, sub)
+            local prof = (GUIDES[name] and name) or (GUIDES[line or ""] and line)
+            if not prof and rank then
+                for p in pairs(GUIDES) do
+                    if name:find(p:sub(1, 5), 1, true) then prof = p break end
+                end
+            end
+            if rank and prof then
+                if cost then
+                    db.costs.train["#" .. prof .. ":" .. rank] = cost
+                    db.costs.where["#" .. prof .. ":" .. rank] = npc
+                end
+            else
+                if cost then
+                    db.costs.train[name] = cost
+                    db.costs.where[name] = npc
+                end
+                if kind == "used" then known[name] = true end
+            end
+        end
+    end
+end
+
+-- Merchant window: remember the price of any recipe or rank book it sells.
+local RECIPE_PREFIX = { Pattern = true, Plans = true, Schematic = true, Formula = true, Recipe = true, Manual = true }
+local BOOKS = {}
+for _, ranks in pairs(RANK_SPECIAL) do
+    for _, r in pairs(ranks) do if r.item then BOOKS[r.item] = true end end
+end
+
+local function ScanMerchant()
+    if not (GetMerchantNumItems and GetMerchantItemInfo) then return end
+    local npc = UnitName("npc")
+    for i = 1, GetMerchantNumItems() do
+        local name, _, price = GetMerchantItemInfo(i)
+        if name and type(price) == "number" and price > 0 then
+            local prefix, rest = name:match("^(%a+): (.+)$")
+            local key = (prefix and RECIPE_PREFIX[prefix] and rest) or (BOOKS[name] and name)
+            if key then
+                db.costs.vendor[key] = price
+                db.costs.where[key] = npc
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
 -- Item info (names, links, icons) and the auction house
 ---------------------------------------------------------------------------
 local GetInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
@@ -624,6 +784,111 @@ local function ShopList(L, S)
 end
 
 ---------------------------------------------------------------------------
+-- Training and recipes
+---------------------------------------------------------------------------
+local KIND_TEXT = { trainer = "Trainer", vendor = "Vendor", quest = "Quest", drop = "World drop" }
+
+local function TrainEnter(self)
+    local d = self.data
+    if not d then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(d.name, 1, 1, 1)
+    if d.where then GameTooltip:AddLine(d.where, 0.56, 0.72, 0.88, true) end
+    if d.kind == "rank" then
+        if d.at <= 1 then
+            GameTooltip:AddLine("Learn it to start the profession.", 0.8, 0.8, 0.8, true)
+        else
+            GameTooltip:AddLine(format("Needed to go past %d%s.", d.at,
+                d.level and format(". Needs character level %d", d.level) or ""), 0.8, 0.8, 0.8, true)
+        end
+    else
+        GameTooltip:AddLine(format("First used at skill %d.", d.at), 0.8, 0.8, 0.8)
+    end
+    GameTooltip:AddLine(" ")
+    if d.quest then
+        GameTooltip:AddLine("Free: it comes from a quest.", 0.35, 0.85, 0.45, true)
+    elseif d.src and d.src.kind == "drop" then
+        GameTooltip:AddLine("Not sold by a vendor. Search the auction house for it.", 1, 0.6, 0.2, true)
+    elseif d.standard then
+        GameTooltip:AddLine("Standard trainer price. It updates when you next open a trainer.", 0.8, 0.8, 0.8, true)
+    elseif d.cost then
+        GameTooltip:AddLine("Price seen at " .. (d.seenAt or "a trainer or vendor") .. ".", 0.35, 0.85, 0.45, true)
+    else
+        GameTooltip:AddLine("Price not seen yet. Open the trainer or vendor once and the guide remembers it for all your characters.", 1, 0.6, 0.2, true)
+    end
+    GameTooltip:Show()
+end
+
+local function MakeTrainRow(parent)
+    local r = CreateFrame("Button", nil, parent)
+    r.bg = Fill(r, "BACKGROUND", { 1, 1, 1, 0 })
+    r.bg:SetAllPoints()
+    local hl = Fill(r, "HIGHLIGHT", { 1, 1, 1, 0.08 })
+    hl:SetAllPoints()
+    r.at = FS(r, 11, C.dim)
+    r.at:SetWidth(30)
+    r.at:SetJustifyH("RIGHT")
+    r.at:SetPoint("LEFT", 0, 0)
+    r.name = FS(r, 12)
+    r.name:SetPoint("LEFT", r.at, "RIGHT", 12, 0)
+    r.name:SetPoint("RIGHT", r, "RIGHT", -140, 0)
+    r.name:SetJustifyH("LEFT")
+    r.name:SetWordWrap(false)
+    r.cost = FS(r, 12)
+    PlaceCol(r.cost, r, SHOP_COLS.full.cost)
+    r:SetScript("OnEnter", TrainEnter)
+    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return r
+end
+
+local function TrainList(L, S)
+    local TR = S.train
+    if #TR.rows == 0 then
+        Text(L, GOOD .. "Nothing to train or buy for " .. S.label .. ".|r"
+            .. (TR.learned > 0 and (DIM .. "  " .. TR.learned .. " recipes already learned.|r") or ""), 12, 6, 6)
+        return
+    end
+    for i, d in ipairs(TR.rows) do
+        local r = Take(L, "train", MakeTrainRow)
+        r.data = d
+        r.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.035 or 0)
+        r.at:SetText(tostring(d.at))
+        local tag
+        if d.kind == "rank" then
+            tag = d.quest and "Quest" or (d.where and d.where:find(":") and "Book" or "Trainer")
+        else
+            tag = KIND_TEXT[d.src.kind] or "Trainer"
+        end
+        local name = d.kind == "rank" and (ACCENT .. d.name .. "|r") or d.name
+        r.name:SetText(name .. DIM .. "   " .. tag .. (d.where and d.kind ~= "rank" and ("  ·  " .. d.where) or "") .. "|r")
+        if d.quest then
+            r.cost:SetText(GOOD .. "free|r")
+        elseif d.cost then
+            r.cost:SetText(Money(d.cost))
+        elseif d.src and d.src.kind == "drop" then
+            r.cost:SetText(WARN .. "AH|r")
+        else
+            r.cost:SetText(WARN .. "?|r")
+        end
+        Place(L, r, 24, 0)
+    end
+    local t = Take(L, "total", MakeTotal)
+    t.label:SetText("Total")
+    t.cost:SetText(Money(TR.total) .. (TR.missing and (WARN .. " +?|r") or ""))
+    Place(L, t, 28, 6)
+    local notes = {}
+    if TR.learned > 0 then tinsert(notes, TR.learned .. " recipes you already know are left out.") end
+    if S.maxRank > 0 and not ScannedProf(S.prof) and not S.guide.gathering then
+        tinsert(notes, WARN .. "Open your " .. S.prof .. " window once|r" .. DIM .. " so the guide can leave out recipes you already know.")
+    end
+    if TR.missing then
+        tinsert(notes, WARN .. "?|r" .. DIM .. " = price not seen yet. Open the trainer or vendor once and it's remembered for all your characters.")
+    end
+    tinsert(notes, "Hover a line for where to get it.")
+    Text(L, DIM .. table.concat(notes, " ") .. "|r", 11, 4, 4)
+end
+
+---------------------------------------------------------------------------
 -- Steps
 ---------------------------------------------------------------------------
 local function MatsText(mats, frac)
@@ -737,6 +1002,7 @@ local function Compute(prof)
     end
     for _, r in ipairs(done) do tinsert(todo, r) end  -- things you already have go last
     S.rows = todo
+    S.train = BuildTraining(prof, S.skill, S.maxRank, S.ranges)
     return S
 end
 
@@ -780,12 +1046,13 @@ local function RenderMain(S)
     end
 
     -- Cost to finish the selected range
+    local missing = S.train.missing or (S.missing and not S.guide.gathering)
     if S.guide.gathering then
-        frame.costLabel:SetText("GATHERING")
-        frame.cost:SetText(DIM .. "nothing to buy|r")
+        frame.costLabel:SetText("TRAINING FOR " .. S.label)
+        frame.cost:SetText(Money(S.train.total) .. (missing and (WARN .. " +?|r") or ""))
     else
-        frame.costLabel:SetText("TO BUY FOR " .. S.label)
-        frame.cost:SetText(Money(S.total) .. (S.missing and (WARN .. " +?|r") or ""))
+        frame.costLabel:SetText("BUY + TRAIN FOR " .. S.label)
+        frame.cost:SetText(Money(S.total + S.train.total) .. (missing and (WARN .. " +?|r") or ""))
     end
     local srcText = PriceSourceText()
     frame.source:SetText((srcText:find("^Prices") and GOOD or WARN) .. srcText .. "|r")
@@ -820,6 +1087,8 @@ local function RenderMain(S)
     if S.guide.gathering then
         Heading(L, "Where to go", DIM .. "Skill ranges and zones|r")
         StepList(L, S)
+        Heading(L, "Training", "Skill  ·  what  ·  cost", 14)
+        TrainList(L, S)
     else
         Heading(L, "Shopping list", "What's left of " .. S.label .. " from your skill, minus bags and bank")
         ShopList(L, S)
@@ -829,6 +1098,9 @@ local function RenderMain(S)
                 .. " = not enough listed, the rest is priced at market value. " .. GOOD .. "Make it|r" .. DIM
                 .. " = cheaper to craft from its materials (hover for details).|r", 11, 4, 4)
         end
+
+        Heading(L, "Training and recipes", "Skill  ·  what  ·  cost", 14)
+        TrainList(L, S)
 
         Heading(L, "Steps", MATE .. "Blue|r" .. DIM .. " = made earlier in the guide  ·  |r" .. CHECK .. DIM .. " = done|r", 14)
         StepList(L, S)
@@ -1424,6 +1696,45 @@ local function Toggle(prof)
     SelectProf(currentProf)
 end
 
+-- Profession window: remember which recipes this character knows.
+local function ScanKnown()
+    local prof = OpenTradeSkill()
+    if not prof then return end
+    local known, found = KnownSet(), 0
+    local function add(name)
+        if name then known[name] = true; found = found + 1 end
+    end
+    if C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetRecipeInfo then
+        pcall(function()
+            for _, id in ipairs(C_TradeSkillUI.GetAllRecipeIDs() or {}) do
+                local info = C_TradeSkillUI.GetRecipeInfo(id)
+                if info and info.learned then add(info.name) end
+            end
+        end)
+    end
+    if GetNumTradeSkills and GetTradeSkillInfo then
+        pcall(function()
+            for i = 1, GetNumTradeSkills() do
+                local name, kind = GetTradeSkillInfo(i)
+                if kind ~= "header" and kind ~= "subheader" then add(name) end
+            end
+        end)
+    end
+    if CraftFrame and CraftFrame:IsShown() and GetNumCrafts and GetCraftInfo then
+        pcall(function()
+            for i = 1, GetNumCrafts() do
+                local name, _, kind = GetCraftInfo(i)
+                if kind ~= "header" then add(name) end
+            end
+        end)
+    end
+    if found > 0 then
+        local k = CharKey()
+        db.scanned[k] = db.scanned[k] or {}
+        db.scanned[k][prof] = true
+    end
+end
+
 ---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
@@ -1442,6 +1753,12 @@ ev:SetScript("OnEvent", function(self, event)
         ForeverProfGuideDB = ForeverProfGuideDB or {}
         db = ForeverProfGuideDB
         db.bracket = db.bracket or {}
+        db.known = db.known or {}
+        db.scanned = db.scanned or {}
+        db.costs = db.costs or {}
+        db.costs.train = db.costs.train or {}
+        db.costs.vendor = db.costs.vendor or {}
+        db.costs.where = db.costs.where or {}
         if db.ahPanel == nil then db.ahPanel = true end
         if db.tracker == nil then db.tracker = true end
         currentProf = db.prof
@@ -1458,7 +1775,8 @@ ev:SetScript("OnEvent", function(self, event)
         self:RegisterEvent("AUCTION_HOUSE_CLOSED")
         self:RegisterEvent("TRADE_SKILL_SHOW")
         -- Events that only some clients have: skip any this one doesn't know
-        for _, e in ipairs({ "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_UPDATE", "CRAFT_SHOW" }) do
+        for _, e in ipairs({ "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_UPDATE", "CRAFT_SHOW", "CRAFT_UPDATE",
+                             "TRAINER_SHOW", "TRAINER_UPDATE", "MERCHANT_SHOW", "MERCHANT_UPDATE" }) do
             pcall(self.RegisterEvent, self, e)
         end
         self:RegisterEvent("GET_ITEM_INFO_RECEIVED")
@@ -1468,9 +1786,16 @@ ev:SetScript("OnEvent", function(self, event)
     elseif event == "AUCTION_HOUSE_CLOSED" then
         if ahPanel then ahPanel:Hide() end
         QueueRender()
+    elseif event == "TRAINER_SHOW" or event == "TRAINER_UPDATE" then
+        ScanTrainer()
+        QueueRender()
+    elseif event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
+        ScanMerchant()
+        QueueRender()
     elseif event == "TRADE_SKILL_SHOW" or event == "CRAFT_SHOW" then
         -- The profession window finishes opening after this event
         C_Timer.After(0, ShowTracker)
+        C_Timer.After(0.2, ScanKnown)
         if frame and frame:IsShown() then
             local name = OpenTradeSkill()
             if name and name ~= currentProf then SelectProf(name) return end
@@ -1481,6 +1806,10 @@ ev:SetScript("OnEvent", function(self, event)
     elseif event == "TRADE_SKILL_LIST_UPDATE" then
         -- Switching professions with the window open
         if tracker and tracker:IsShown() and OpenTradeSkill() ~= trackerProf then ShowTracker() end
+        ScanKnown()
+        QueueRender()
+    elseif event == "CRAFT_UPDATE" then
+        ScanKnown()
         QueueRender()
     else
         QueueRender()

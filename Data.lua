@@ -173,6 +173,66 @@ ns.RECIPES = {
     [12359] = { prof = "Mining", skill = 250, mats = { { 10620, 1 } } },            -- Thorium Bar
 }
 
+-- Profession ranks and their standard trainer prices in copper. The guide
+-- swaps in the real price once you open a trainer.
+ns.RANKS = {
+    { name = "Apprentice", cap = 75,  cost = 10 },
+    { name = "Journeyman", cap = 150, cost = 500,   level = 10 },
+    { name = "Expert",     cap = 225, cost = 5000,  level = 20 },
+    { name = "Artisan",    cap = 300, cost = 50000, level = 35 },
+}
+
+-- Ranks you get from a book or a quest instead of the trainer.
+ns.RANK_SPECIAL = {
+    Cooking = {
+        Expert  = { kind = "vendor", item = "Expert Cookbook", where = "Expert Cookbook: Wulan (Desolace) or Shandrina (Ashenvale)" },
+        Artisan = { kind = "quest", where = "Clamlette Surprise quest from Dirge Quikcleave (Gadgetzan)" },
+    },
+    ["First Aid"] = {
+        Expert  = { kind = "vendor", item = "Expert First Aid - Under Wraps", where = "Book: Deneb Walker (Arathi) or Balai Lok'Wein (Dustwallow)" },
+        Artisan = { kind = "quest", where = "Triage quest: Theramore or Hammerfall" },
+    },
+}
+
+-- Recipes that don't come from the profession trainer. Everything else is
+-- assumed to be trainer-taught. Prices are learned in game.
+local FISH = "Fishing or Cooking Supplies vendors"
+ns.RECIPE_SOURCE = {
+    ["Wicked Leather Gauntlets"]   = { kind = "vendor", where = "Werg Thickblade (Tirisfal) or Leonard Porter (WPL)" },
+    ["Runic Leather Headband"]     = { kind = "vendor", where = "Jase Farlane (Light's Hope)" },
+    ["Imperial Plate Belt"]        = { kind = "quest", where = "Derotain Mudsipper's quest (Tanaris)" },
+    ["Imperial Plate Bracers"]     = { kind = "quest", where = "Derotain Mudsipper's quest (Tanaris)" },
+    ["Imperial Plate Boots"]       = { kind = "quest", where = "Derotain Mudsipper's quest (Tanaris)" },
+    ["Imperial Plate Leggings"]    = { kind = "quest", where = "Derotain Mudsipper's quest (Tanaris)" },
+    ["Thorium Widget"]             = { kind = "vendor", where = "Sovik (Org) or Gearcutter Cogspinner (IF)" },
+    ["Thorium Tube"]               = { kind = "vendor", where = "Xizzer Fizzbolt (Winterspring) or Kor'gar (Riverglades)" },
+    ["Nature Protection Potion"]   = { kind = "vendor", where = "Alchemist Pestlezugg (Tanaris) or Glyx Brewright (Booty Bay)" },
+    ["Elixir of Greater Defense"]  = { kind = "vendor", where = "Kor'geld (Org) or Soolie Berryfizz (IF)" },
+    ["Runecloth Gloves"]           = { kind = "vendor", where = "Qia (Everlook)" },
+    ["Runecloth Cuffs"]            = { kind = "vendor", where = "Pexmit (Mount Hyjal), or the Horde quest Threading a Solution" },
+    ["Runecloth Shoulders"]        = { kind = "drop", where = "World drop: check the auction house" },
+    ["Minor Mana Oil"]             = { kind = "vendor", where = "Enchanting Supplies vendor in your capital" },
+    ["Lesser Wizard Oil"]          = { kind = "vendor", where = "Enchanting Supplies vendor in your capital" },
+    ["Lesser Mana Oil"]            = { kind = "vendor", where = "Kania (Silithus)" },
+    ["Wizard Oil"]                 = { kind = "vendor", where = "Kania (Silithus)" },
+    ["Enchant Shield - Greater Stamina"] = { kind = "vendor", where = "Daniel Bartlett (UC) or Mythrin'dir (Darn)" },
+    ["Runed Arcanite Rod"]         = { kind = "vendor", where = "Lorelae Wintersong (Moonglade)" },
+    ["Brilliant Smallfish"]        = { kind = "vendor", where = FISH },
+    ["Slitherskin Mackerel"]       = { kind = "vendor", where = FISH },
+    ["Longjaw Mud Snapper"]        = { kind = "vendor", where = FISH },
+    ["Bristle Whisker Catfish"]    = { kind = "vendor", where = FISH },
+    ["Rainbow Fin Albacore"]       = { kind = "vendor", where = FISH },
+    ["Mithril Headed Trout"]       = { kind = "vendor", where = FISH },
+    ["Filet of Redgill"]           = { kind = "vendor", where = FISH },
+    ["Spotted Yellowtail"]         = { kind = "vendor", where = "Gikkix (Steamwheedle Port, Tanaris)" },
+    ["Nightfin Soup"]              = { kind = "vendor", where = "Gikkix (Steamwheedle Port, Tanaris)" },
+    ["Roast Raptor"]               = { kind = "vendor", where = "Hammon Karwn (Arathi), Helenia Olden / Ogg'marr (Dustwallow) or Nerrist (STV)" },
+    ["Mageweave Bandage"]          = { kind = "vendor", where = "Deneb Walker (Arathi) or Balai Lok'Wein (Dustwallow)" },
+    ["Heavy Mageweave Bandage"]    = { kind = "vendor", where = "Deneb Walker (Arathi) or Balai Lok'Wein (Dustwallow)" },
+    ["Runecloth Bandage"]          = { kind = "trainer", where = "Doctor Gustaf VanHowzen or Doctor Gregory Victor, after Triage" },
+    ["Heavy Runecloth Bandage"]    = { kind = "trainer", where = "Doctor Gustaf VanHowzen or Doctor Gregory Victor, after Triage" },
+}
+
 ns.GUIDES = {
     ---------------------------------------------------------------------------
     Leatherworking = {
