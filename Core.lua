@@ -1860,3 +1860,11 @@ SlashCmdList.FOREVERPROFGUIDE = function(msg)
     end
     Toggle(pick)
 end
+
+-- ICC-Addons minimap button (see Theme.lua)
+select(2, ...).Theme.AddLauncher({
+    name = "Forever Prof Guide",
+    icon = "Interface\\Icons\\Trade_BlackSmithing",
+    desc = "Leveling steps and shopping lists",
+    onClick = function() SlashCmdList.FOREVERPROFGUIDE("") end,
+})
